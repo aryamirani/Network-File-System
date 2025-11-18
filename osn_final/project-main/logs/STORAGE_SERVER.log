@@ -67,3 +67,244 @@
 [2025-11-18 15:30:29] [INFO] Client connected from 127.0.0.1:43022
 [2025-11-18 15:31:11] [INFO] Client connected from 127.0.0.1:50414
 [2025-11-18 15:31:11] [INFO] File created: onlyforarya2.txt by arya
+[2025-11-18 15:35:45] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:35:45] [INFO] Storage Server shutdown complete
+[2025-11-18 15:35:46] [INFO] Storage Server SS1 starting
+[2025-11-18 15:35:46] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:35:46] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:36:39] [INFO] Client connected from 127.0.0.1:36962
+[2025-11-18 15:36:39] [INFO] File read: onlyforarya.txt by arya
+[2025-11-18 15:37:04] [INFO] Client connected from 127.0.0.1:51384
+[2025-11-18 15:37:15] [INFO] Client connected from 127.0.0.1:48254
+[2025-11-18 15:37:15] [INFO] File read: onlyforarya.txt by arya
+[2025-11-18 15:37:40] [INFO] Client connected from 127.0.0.1:57696
+[2025-11-18 15:37:40] [INFO] File read: onlyforarya2.txt by arya
+[2025-11-18 15:38:42] [INFO] Client connected from 127.0.0.1:39574
+[2025-11-18 15:38:52] [INFO] Client connected from 127.0.0.1:50976
+[2025-11-18 15:38:52] [INFO] File read: onlyforpranshul.txt by pranshul
+[2025-11-18 15:45:01] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:45:01] [INFO] Storage Server shutdown complete
+[2025-11-18 15:45:30] [INFO] Storage Server SS1 starting
+[2025-11-18 15:45:30] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:45:30] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:46:45] [INFO] Client connected from 127.0.0.1:54072
+[2025-11-18 15:46:53] [INFO] Client connected from 127.0.0.1:54076
+[2025-11-18 15:46:53] [INFO] File read: onlyforpranshul.txt by pranshul
+[2025-11-18 15:48:10] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 15:48:20] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 15:48:30] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 15:48:35] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:48:35] [INFO] Storage Server shutdown complete
+[2025-11-18 15:48:36] [INFO] Storage Server SS1 starting
+[2025-11-18 15:48:36] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:48:36] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:49:21] [INFO] Client connected from 127.0.0.1:49358
+[2025-11-18 15:49:21] [INFO] File saved: onlyforpranshul.txt (16 bytes)
+[2025-11-18 15:49:21] [INFO] File written: onlyforpranshul.txt by pranshul (sentence 0)
+[2025-11-18 15:49:56] [INFO] Client connected from 127.0.0.1:60928
+[2025-11-18 15:49:56] [INFO] File saved: onlyforpranshul.txt (32 bytes)
+[2025-11-18 15:49:56] [INFO] File written: onlyforpranshul.txt by pranshul (sentence 1)
+[2025-11-18 15:50:09] [INFO] Client connected from 127.0.0.1:37052
+[2025-11-18 15:50:09] [INFO] File read: onlyforpranshul.txt by pranshul
+[2025-11-18 15:50:51] [INFO] Client connected from 127.0.0.1:43854
+[2025-11-18 15:50:51] [INFO] File saved: onlyforpranshul.txt (38 bytes)
+[2025-11-18 15:50:52] [INFO] File written: onlyforpranshul.txt by pranshul (sentence 2)
+[2025-11-18 15:51:21] [INFO] Client connected from 127.0.0.1:52282
+[2025-11-18 15:53:16] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 15:53:26] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 15:53:29] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:53:29] [INFO] Storage Server shutdown complete
+[2025-11-18 15:53:30] [INFO] Storage Server SS1 starting
+[2025-11-18 15:53:30] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:53:30] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:54:03] [INFO] Client connected from 127.0.0.1:38356
+[2025-11-18 15:54:03] [INFO] File created: onlyforpranshul2.txt by pranshul
+[2025-11-18 15:55:04] [INFO] Client connected from 127.0.0.1:53636
+[2025-11-18 15:55:04] [INFO] File saved: onlyforpranshul.txt (54 bytes)
+[2025-11-18 15:55:04] [INFO] File written: onlyforpranshul.txt by pranshul (sentence 0)
+[2025-11-18 15:55:12] [INFO] Client connected from 127.0.0.1:53640
+[2025-11-18 15:55:12] [INFO] File read: onlyforpranshul2.txt by pranshul
+[2025-11-18 15:55:42] [INFO] Client connected from 127.0.0.1:38508
+[2025-11-18 15:55:42] [INFO] File saved: onlyforpranshul2.txt (15 bytes)
+[2025-11-18 15:55:42] [INFO] File written: onlyforpranshul2.txt by pranshul (sentence 0)
+[2025-11-18 15:55:50] [INFO] Client connected from 127.0.0.1:48306
+[2025-11-18 15:55:50] [INFO] File read: onlyforpranshul.txt by pranshul
+[2025-11-18 15:56:09] [INFO] Client connected from 127.0.0.1:34748
+[2025-11-18 15:56:09] [INFO] File read: onlyforpranshul2.txt by pranshul
+[2025-11-18 15:56:38] [INFO] Client connected from 127.0.0.1:42164
+[2025-11-18 15:57:21] [INFO] Client connected from 127.0.0.1:58510
+[2025-11-18 15:57:21] [INFO] File saved: onlyforpranshul2.txt (17 bytes)
+[2025-11-18 15:57:21] [INFO] File written: onlyforpranshul2.txt by pranshul (sentence 0)
+[2025-11-18 15:57:56] [INFO] Client connected from 127.0.0.1:55414
+[2025-11-18 15:57:56] [INFO] File read: onlyforpranshul.txt by pranshul
+[2025-11-18 15:58:29] [INFO] Client connected from 127.0.0.1:53712
+[2025-11-18 15:58:29] [INFO] File created: mouse.txt by pranshul
+[2025-11-18 15:58:46] [INFO] Client connected from 127.0.0.1:50616
+[2025-11-18 15:58:46] [INFO] File saved: mouse.txt (16 bytes)
+[2025-11-18 15:58:46] [INFO] File written: mouse.txt by pranshul (sentence 0)
+[2025-11-18 15:58:51] [INFO] Client connected from 127.0.0.1:50622
+[2025-11-18 15:58:51] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 15:59:09] [INFO] Client connected from 127.0.0.1:42330
+[2025-11-18 16:00:50] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:01:00] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:01:10] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:01:20] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:01:23] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:01:23] [INFO] Storage Server shutdown complete
+[2025-11-18 16:01:24] [INFO] Storage Server SS1 starting
+[2025-11-18 16:01:24] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:01:24] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:02:04] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:02:05] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:02:05] [INFO] Storage Server shutdown complete
+[2025-11-18 16:02:57] [INFO] Storage Server SS1 starting
+[2025-11-18 16:02:57] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:02:57] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:04:17] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:04:27] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:04:37] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:04:43] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:04:43] [INFO] Storage Server shutdown complete
+[2025-11-18 16:04:44] [INFO] Storage Server SS1 starting
+[2025-11-18 16:04:44] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:04:44] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:05:17] [INFO] Client connected from 127.0.0.1:46986
+[2025-11-18 16:05:17] [INFO] File created: mouse.txt by pranshul
+[2025-11-18 16:05:59] [INFO] Client connected from 127.0.0.1:57278
+[2025-11-18 16:05:59] [INFO] File saved: mouse.txt (16 bytes)
+[2025-11-18 16:05:59] [INFO] File written: mouse.txt by pranshul (sentence 0)
+[2025-11-18 16:06:07] [INFO] Client connected from 127.0.0.1:60210
+[2025-11-18 16:06:07] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:06:24] [INFO] Client connected from 127.0.0.1:34240
+[2025-11-18 16:06:24] [INFO] File saved: mouse.txt (32 bytes)
+[2025-11-18 16:06:24] [INFO] File written: mouse.txt by pranshul (sentence 1)
+[2025-11-18 16:06:52] [INFO] Client connected from 127.0.0.1:57456
+[2025-11-18 16:07:11] [INFO] Client connected from 127.0.0.1:38210
+[2025-11-18 16:07:11] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:07:30] [INFO] Client connected from 127.0.0.1:58076
+[2025-11-18 16:07:30] [INFO] File saved: mouse.txt (36 bytes)
+[2025-11-18 16:07:30] [INFO] File written: mouse.txt by pranshul (sentence 1)
+[2025-11-18 16:07:37] [INFO] Client connected from 127.0.0.1:39226
+[2025-11-18 16:07:37] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:09:27] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:09:27] [INFO] Storage Server shutdown complete
+[2025-11-18 16:09:28] [INFO] Storage Server SS1 starting
+[2025-11-18 16:09:28] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:09:28] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:10:01] [INFO] Client connected from 127.0.0.1:52138
+[2025-11-18 16:10:01] [INFO] File saved: mouse.txt (32 bytes)
+[2025-11-18 16:10:01] [INFO] Undo: mouse.txt by pranshul
+[2025-11-18 16:10:05] [INFO] Client connected from 127.0.0.1:50948
+[2025-11-18 16:10:05] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:10:38] [INFO] Client connected from 127.0.0.1:44590
+[2025-11-18 16:10:38] [INFO] File saved: mouse.txt (36 bytes)
+[2025-11-18 16:10:38] [INFO] File written: mouse.txt by pranshul (sentence 1)
+[2025-11-18 16:10:44] [INFO] Client connected from 127.0.0.1:42238
+[2025-11-18 16:10:44] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:10:53] [INFO] Received signal 15, shutting down...
+[2025-11-18 16:10:53] [INFO] Storage Server shutdown complete
+[2025-11-18 16:14:24] [INFO] Storage Server SS1 starting
+[2025-11-18 16:14:24] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:14:24] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:14:40] [INFO] Client connected from 127.0.0.1:48308
+[2025-11-18 16:14:40] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:15:16] [INFO] Client connected from 127.0.0.1:52638
+[2025-11-18 16:15:16] [INFO] File saved: mouse.txt (85 bytes)
+[2025-11-18 16:15:16] [INFO] File written: mouse.txt by pranshul (sentence 0)
+[2025-11-18 16:15:21] [INFO] Client connected from 127.0.0.1:52646
+[2025-11-18 16:15:21] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:25:56] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:25:56] [INFO] Storage Server shutdown complete
+[2025-11-18 16:25:57] [INFO] Storage Server SS1 starting
+[2025-11-18 16:25:57] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:25:57] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:25:59] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:25:59] [INFO] Storage Server shutdown complete
+[2025-11-18 16:26:04] [INFO] Storage Server SS1 starting
+[2025-11-18 16:26:04] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:26:04] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:26:17] [INFO] Client connected from 127.0.0.1:53980
+[2025-11-18 16:26:17] [INFO] File saved: mouse.txt (36 bytes)
+[2025-11-18 16:26:17] [INFO] Undo: mouse.txt by pranshul
+[2025-11-18 16:26:25] [INFO] Client connected from 127.0.0.1:53986
+[2025-11-18 16:26:25] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:26:30] [INFO] Client connected from 127.0.0.1:44010
+[2025-11-18 16:26:30] [INFO] File saved: mouse.txt (85 bytes)
+[2025-11-18 16:26:30] [INFO] Undo: mouse.txt by pranshul
+[2025-11-18 16:26:36] [INFO] Client connected from 127.0.0.1:53162
+[2025-11-18 16:26:36] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:26:40] [INFO] Client connected from 127.0.0.1:53176
+[2025-11-18 16:26:40] [INFO] File saved: mouse.txt (36 bytes)
+[2025-11-18 16:26:40] [INFO] Undo: mouse.txt by pranshul
+[2025-11-18 16:26:44] [INFO] Client connected from 127.0.0.1:53178
+[2025-11-18 16:26:44] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:28:05] [INFO] Client connected from 127.0.0.1:40406
+[2025-11-18 16:28:57] [INFO] Client connected from 127.0.0.1:52398
+[2025-11-18 16:28:57] [INFO] Stream: mouse.txt by pranshul (9 words)
+[2025-11-18 16:29:10] [INFO] Client connected from 127.0.0.1:54798
+[2025-11-18 16:29:10] [INFO] Info: mouse.txt by pranshul
+[2025-11-18 16:31:44] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:31:54] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:32:04] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:32:14] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:32:24] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:32:34] [ERROR] Heartbeat: Failed to connect to NM
+[2025-11-18 16:32:40] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:32:40] [INFO] Storage Server shutdown complete
+[2025-11-18 16:34:57] [INFO] Storage Server SS1 starting
+[2025-11-18 16:34:57] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:34:57] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:35:10] [INFO] Client connected from 127.0.0.1:33678
+[2025-11-18 16:35:23] [INFO] Client connected from 127.0.0.1:40988
+[2025-11-18 16:35:23] [INFO] Stream: mouse.txt by pranshul (9 words)
+[2025-11-18 16:35:48] [INFO] Client connected from 127.0.0.1:33440
+[2025-11-18 16:36:20] [INFO] Client connected from 127.0.0.1:38866
+[2025-11-18 16:36:20] [INFO] File read: mouse.txt by pranshul
+[2025-11-18 16:37:30] [INFO] Client connected from 127.0.0.1:41806
+[2025-11-18 16:37:37] [INFO] Client connected from 127.0.0.1:48228
+[2025-11-18 16:37:37] [INFO] Info: mouse.txt by pranshul
+[2025-11-18 16:45:21] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:45:21] [INFO] Storage Server shutdown complete
+[2025-11-18 16:47:23] [INFO] Storage Server SS1 starting
+[2025-11-18 16:47:23] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 16:47:23] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:49:57] [INFO] Received signal 2, shutting down...
+[2025-11-18 16:49:57] [INFO] Storage Server shutdown complete
+[2025-11-18 16:50:02] [INFO] Storage Server SS1 starting
+[2025-11-18 16:50:02] [ERROR] Failed to connect to NM: Connection refused
+[2025-11-18 16:50:02] [INFO] Storage Server listening on port 7000
+[2025-11-18 16:53:49] [INFO] Client connected from 127.0.0.1:60788
+[2025-11-18 16:54:09] [INFO] Client connected from 127.0.0.1:56564
+[2025-11-18 16:54:17] [INFO] Client connected from 127.0.0.1:39970
+[2025-11-18 16:54:17] [INFO] AddAccess: mouse.txt granted to arya by pranshul
+[2025-11-18 16:55:52] [INFO] Client connected from 127.0.0.1:35326
+[2025-11-18 16:55:52] [INFO] File read: mouse.txt by arya
+[2025-11-18 16:56:37] [INFO] Client connected from 127.0.0.1:60420
+[2025-11-18 16:56:37] [INFO] Stream: mouse.txt by arya (9 words)
+[2025-11-18 17:01:30] [INFO] Received signal 2, shutting down...
+[2025-11-18 17:01:30] [INFO] Storage Server shutdown complete
+[2025-11-18 17:01:37] [INFO] Storage Server SS1 starting
+[2025-11-18 17:01:37] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 17:01:37] [INFO] Storage Server listening on port 7000
+[2025-11-18 17:02:09] [INFO] Client connected from 127.0.0.1:39290
+[2025-11-18 17:02:09] [INFO] File read: mouse.txt by arya
+[2025-11-18 17:05:55] [INFO] Received signal 2, shutting down...
+[2025-11-18 17:05:55] [INFO] Storage Server shutdown complete
+[2025-11-18 17:07:13] [INFO] Storage Server SS1 starting
+[2025-11-18 17:07:13] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 17:07:13] [INFO] Storage Server listening on port 7000
+[2025-11-18 17:08:31] [INFO] Client connected from 127.0.0.1:53624
+[2025-11-18 17:08:59] [INFO] Client connected from 127.0.0.1:40140
+[2025-11-18 17:09:25] [INFO] Received signal 2, shutting down...
+[2025-11-18 17:09:25] [INFO] Storage Server shutdown complete
+[2025-11-18 17:11:12] [INFO] Storage Server SS1 starting
+[2025-11-18 17:11:12] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 17:11:12] [INFO] Storage Server listening on port 7000
+[2025-11-18 17:11:22] [INFO] Client connected from 127.0.0.1:51382
+[2025-11-18 17:11:22] [INFO] File created: run.txt by pranshul
+[2025-11-18 17:11:38] [INFO] Client connected from 127.0.0.1:33854
+[2025-11-18 17:11:38] [INFO] File read: run.txt by pranshul
+[2025-11-18 17:11:45] [INFO] Client connected from 127.0.0.1:33870
+[2025-11-18 17:11:45] [INFO] File read: run.txt by pranshul
+[2025-11-18 17:12:05] [INFO] Client connected from 127.0.0.1:35632
+[2025-11-18 17:12:05] [INFO] File read: run.txt by pranshul

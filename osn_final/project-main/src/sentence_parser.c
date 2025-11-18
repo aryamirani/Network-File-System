@@ -132,15 +132,27 @@ int insert_word(char* sentence, int word_index, const char* word, char* output, 
     char words[MAX_WORDS][MAX_WORD_LENGTH];
     int word_count = parse_words(sentence, words, MAX_WORDS);
     
+    // Using 0-based indexing as per spec clarification:
+    // word_index 0 inserts before all words (at position 0)
+    // word_index 1 inserts after word at index 0 (at position 1)
+    // word_index N inserts after word at index N-1 (at position N)
+    // Maximum valid index is word_count (append after all words)
     if (word_index < 0 || word_index > word_count) {
         return ERR_INVALID_INDEX;
     }
+    
+    // Insert position is same as word_index
+    int insert_position = word_index;
+    
+    // Parse the input content into words (it may contain multiple words)
+    char new_words[MAX_WORDS][MAX_WORD_LENGTH];
+    int new_word_count = parse_words(word, new_words, MAX_WORDS);
     
     output[0] = '\0';
     int current_len = 0;
     
     // Add words before insertion point
-    for (int i = 0; i < word_index && current_len < max_len - 1; i++) {
+    for (int i = 0; i < insert_position && current_len < max_len - 1; i++) {
         if (i > 0 && current_len < max_len - 2) {
             output[current_len++] = ' ';
             output[current_len] = '\0';
@@ -150,17 +162,19 @@ int insert_word(char* sentence, int word_index, const char* word, char* output, 
         current_len = strlen(output);
     }
     
-    // Add new word
-    if (word_index > 0 && current_len < max_len - 2) {
-        output[current_len++] = ' ';
-        output[current_len] = '\0';
+    // Add new word(s)
+    for (int i = 0; i < new_word_count && current_len < max_len - 1; i++) {
+        if (current_len > 0 && current_len < max_len - 2) {
+            output[current_len++] = ' ';
+            output[current_len] = '\0';
+        }
+        
+        strncat(output, new_words[i], max_len - current_len - 1);
+        current_len = strlen(output);
     }
     
-    strncat(output, word, max_len - current_len - 1);
-    current_len = strlen(output);
-    
-    // Add remaining words
-    for (int i = word_index; i < word_count && current_len < max_len - 1; i++) {
+    // Add remaining words (after insertion point)
+    for (int i = insert_position; i < word_count && current_len < max_len - 1; i++) {
         if (current_len > 0 && current_len < max_len - 2) {
             output[current_len++] = ' ';
             output[current_len] = '\0';

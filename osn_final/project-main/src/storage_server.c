@@ -59,6 +59,50 @@ void register_with_nm() {
     close(nm_socket);
 }
 
+// Heartbeat thread to keep connection alive with name server
+void* heartbeat_thread(void* arg) {
+    (void)arg;
+    
+    while (running) {
+        sleep(10);  // Send heartbeat every 10 seconds
+        
+        if (!running) break;
+        
+        int nm_socket = socket(AF_INET, SOCK_STREAM, 0);
+        if (nm_socket < 0) {
+            log_message("STORAGE_SERVER", "ERROR", "Heartbeat: Failed to create socket");
+            continue;
+        }
+        
+        struct sockaddr_in nm_addr;
+        memset(&nm_addr, 0, sizeof(nm_addr));
+        nm_addr.sin_family = AF_INET;
+        nm_addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+        nm_addr.sin_port = htons(NM_PORT);
+        
+        if (connect(nm_socket, (struct sockaddr*)&nm_addr, sizeof(nm_addr)) < 0) {
+            log_message("STORAGE_SERVER", "ERROR", "Heartbeat: Failed to connect to NM");
+            close(nm_socket);
+            continue;
+        }
+        
+        // Re-register (acts as heartbeat)
+        Message msg;
+        memset(&msg, 0, sizeof(Message));
+        msg.msg_type = MSG_REGISTER_SS;
+        snprintf(msg.data, BUFFER_SIZE, "%s|127.0.0.1|%d|%d", SS_ID, 6000, SS_CLIENT_PORT);
+        
+        send_message(nm_socket, &msg);
+        
+        Message response;
+        receive_message(nm_socket, &response);
+        
+        close(nm_socket);
+    }
+    
+    return NULL;
+}
+
 int load_file_content(const char* filename, char* content, int max_len) {
     char filepath[MAX_PATH];
     snprintf(filepath, MAX_PATH, "data/files/%s", filename);
@@ -352,21 +396,57 @@ void handle_write_commit(Message* msg, Message* response) {
     char sentences[MAX_SENTENCES][MAX_SENTENCE_LENGTH];
     int num_sentences = parse_sentences(content, sentences, MAX_SENTENCES);
     
-    // Validate sentence index (allow creating new sentence at end)
-    if (sentence_index < 0 || sentence_index > num_sentences) {
+    // Validate sentence index
+    if (sentence_index < 0) {
         response->error_code = ERR_INVALID_INDEX;
-        snprintf(response->data, BUFFER_SIZE, "Invalid sentence index %d (max: %d)", 
-                 sentence_index, num_sentences);
+        snprintf(response->data, BUFFER_SIZE, "Sentence index out of range");
         pthread_mutex_unlock(&file_mutex);
         return;
     }
     
-    // Get target sentence (or create new one)
+    // For empty files, only sentence 0 is valid
+    if (num_sentences == 0) {
+        if (sentence_index > 0) {
+            response->error_code = ERR_INVALID_INDEX;
+            snprintf(response->data, BUFFER_SIZE, "Sentence index out of range (file is empty)");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+    } else {
+        // For non-empty files
+        if (sentence_index > num_sentences) {
+            response->error_code = ERR_INVALID_INDEX;
+            snprintf(response->data, BUFFER_SIZE, "Sentence index out of range");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+        
+        // If trying to append (sentence_index == num_sentences), 
+        // check if last sentence has a delimiter
+        if (sentence_index == num_sentences) {
+            char last_sentence[MAX_SENTENCE_LENGTH];
+            strncpy(last_sentence, sentences[num_sentences - 1], MAX_SENTENCE_LENGTH - 1);
+            int len = strlen(last_sentence);
+            
+            // Check if last sentence ends with a delimiter
+            if (len > 0) {
+                char last_char = last_sentence[len - 1];
+                if (last_char != '.' && last_char != '!' && last_char != '?') {
+                    response->error_code = ERR_INVALID_INDEX;
+                    snprintf(response->data, BUFFER_SIZE, "Sentence index out of range");
+                    pthread_mutex_unlock(&file_mutex);
+                    return;
+                }
+            }
+        }
+    }
+    
+    // Get target sentence (or create empty one for new sentence)
     char sentence[MAX_SENTENCE_LENGTH];
     if (sentence_index < num_sentences) {
         strncpy(sentence, sentences[sentence_index], MAX_SENTENCE_LENGTH - 1);
     } else {
-        sentence[0] = '\0';
+        sentence[0] = '\0';  // New sentence to append
     }
     
     // Apply all edits
@@ -568,30 +648,34 @@ void handle_info(Message* msg, Message* response) {
     }
     
     // Format metadata info
-    char created_str[64], modified_str[64];
-    strftime(created_str, sizeof(created_str), "%Y-%m-%d %H:%M:%S", localtime(&info.created));
-    strftime(modified_str, sizeof(modified_str), "%Y-%m-%d %H:%M:%S", localtime(&info.modified));
+    char created_str[64], modified_str[64], accessed_str[64];
+    strftime(created_str, sizeof(created_str), "%Y-%m-%d %H:%M", localtime(&info.created));
+    strftime(modified_str, sizeof(modified_str), "%Y-%m-%d %H:%M", localtime(&info.modified));
+    strftime(accessed_str, sizeof(accessed_str), "%Y-%m-%d %H:%M", localtime(&info.accessed));
     
-    // Count sentences from content
-    char content[BUFFER_SIZE];
-    int sentence_count = 0;
-    if (load_file_content(msg->filename, content, BUFFER_SIZE) >= 0) {
-        get_text_stats(content, NULL, NULL, &sentence_count);
+    // Build access list string
+    char access_str[256] = "";
+    int has_write = 0;
+    for (int i = 0; i < acl_count; i++) {
+        if (strcmp(acl[i].username, msg->username) == 0) {
+            has_write = (acl[i].permission == PERM_WRITE);
+            break;
+        }
+    }
+    
+    // Check if user is owner or has access
+    if (strcmp(info.owner, msg->username) == 0) {
+        snprintf(access_str, sizeof(access_str), "%s (RW)", msg->username);
+    } else if (acl_count > 0) {
+        snprintf(access_str, sizeof(access_str), "%s (%s)", msg->username, has_write ? "RW" : "R");
+    } else {
+        snprintf(access_str, sizeof(access_str), "%s (R)", msg->username);
     }
     
     snprintf(response->data, BUFFER_SIZE,
-             "File: %s\nOwner: %s\nCreated: %s\nModified: %s\nWords: %d\nCharacters: %d\nSentences: %d\nACL: ",
+             "--> File: %s\n--> Owner: %s\n--> Created: %s\n--> Last Modified: %s\n--> Size: %d bytes\n--> Access: %s\n--> Last Accessed: %s by %s",
              msg->filename, info.owner, created_str, modified_str, 
-             info.word_count, info.char_count, sentence_count);
-    
-    if (acl_count == 0) {
-        strcat(response->data, "none");
-    } else {
-        for (int i = 0; i < acl_count; i++) {
-            strcat(response->data, acl[i].username);
-            if (i < acl_count - 1) strcat(response->data, ", ");
-        }
-    }
+             info.char_count, access_str, accessed_str, info.last_accessed_by);
     
     response->error_code = SUCCESS;
     log_message("STORAGE_SERVER", "INFO", "Info: %s by %s", msg->filename, msg->username);
@@ -657,9 +741,14 @@ void handle_add_access(Message* msg, Message* response) {
         return;
     }
     
-    // Parse username from data
+    // Parse username and permission from data (format: username:R or username:W)
     char target_user[MAX_USERNAME];
-    sscanf(msg->data, "%s", target_user);
+    char perm_char = 'W';  // Default to write
+    if (sscanf(msg->data, "%[^:]:%c", target_user, &perm_char) < 1) {
+        sscanf(msg->data, "%s", target_user);  // Fallback to just username
+    }
+    
+    int permission = (perm_char == 'R') ? PERM_READ : (PERM_READ | PERM_WRITE);
     
     // Check if user already in ACL
     for (int i = 0; i < acl_count; i++) {
@@ -680,7 +769,7 @@ void handle_add_access(Message* msg, Message* response) {
     }
     
     strncpy(acl[acl_count].username, target_user, MAX_USERNAME - 1);
-    acl[acl_count].permission = PERM_READ | PERM_WRITE;
+    acl[acl_count].permission = permission;
     acl_count++;
     
     save_metadata(msg->filename, &info, acl, acl_count);
@@ -1302,6 +1391,11 @@ int main() {
     
     // Register with Name Server
     register_with_nm();
+    
+    // Start heartbeat thread
+    pthread_t hb_thread;
+    pthread_create(&hb_thread, NULL, heartbeat_thread, NULL);
+    pthread_detach(hb_thread);
     
     // Start client server
     client_server_socket = socket(AF_INET, SOCK_STREAM, 0);

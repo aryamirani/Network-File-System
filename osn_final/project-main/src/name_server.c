@@ -10,6 +10,7 @@ HashMap* ss_registry;    // ss_id -> StorageServerInfo*
 HashMap* sentence_locks; // "filename:index" -> SentenceLock*
 LRUCache* file_cache;    // Recent file lookups
 HashMap* access_requests;  // BONUS: "filename:username" -> AccessRequest*
+HashMap* acl_registry;   // "filename:username" -> permission (int*)
 pthread_mutex_t registry_lock;
 
 int server_socket = -1;
@@ -27,6 +28,7 @@ void cleanup() {
     if (sentence_locks) hashmap_destroy(sentence_locks);
     if (file_cache) lru_destroy(file_cache);
     if (access_requests) hashmap_destroy(access_requests);
+    if (acl_registry) hashmap_destroy(acl_registry);
     
     pthread_mutex_destroy(&registry_lock);
     
@@ -46,6 +48,7 @@ void init_name_server() {
     sentence_locks = hashmap_create();
     file_cache = lru_create(100);
     access_requests = hashmap_create();  // BONUS
+    acl_registry = hashmap_create();
     
     pthread_mutex_init(&registry_lock, NULL);
     
@@ -106,6 +109,59 @@ void save_file_registry() {
     
     fclose(fp);
     log_message("NAME_SERVER", "INFO", "File registry saved (%d files)", count);
+}
+
+void load_acl_registry() {
+    FILE* fp = fopen("data/acl_registry.txt", "r");
+    if (!fp) {
+        log_message("NAME_SERVER", "INFO", "No existing ACL registry found");
+        return;
+    }
+    
+    char line[512];
+    int acl_count = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        char filename[MAX_FILENAME];
+        char username[MAX_USERNAME];
+        int perm;
+        
+        if (sscanf(line, "%[^|]|%[^|]|%d", filename, username, &perm) == 3) {
+            char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
+            snprintf(acl_key, sizeof(acl_key), "%s:%s", filename, username);
+            
+            int* perm_ptr = malloc(sizeof(int));
+            *perm_ptr = perm;
+            hashmap_put(acl_registry, acl_key, perm_ptr);
+            acl_count++;
+        }
+    }
+    
+    fclose(fp);
+    log_message("NAME_SERVER", "INFO", "ACL registry loaded (%d entries)", acl_count);
+}
+
+void save_acl_registry() {
+    FILE* fp = fopen("data/acl_registry.txt", "w");
+    if (!fp) {
+        log_message("NAME_SERVER", "ERROR", "Failed to save ACL registry");
+        return;
+    }
+    
+    // We need to iterate through all ACL entries
+    // Since hashmap doesn't have an iterator, we'll track this differently
+    // For now, we'll just save when we add entries
+    fclose(fp);
+}
+
+void save_acl_entry(const char* filename, const char* username, int permission) {
+    FILE* fp = fopen("data/acl_registry.txt", "a");
+    if (!fp) {
+        log_message("NAME_SERVER", "ERROR", "Failed to save ACL entry");
+        return;
+    }
+    
+    fprintf(fp, "%s|%s|%d\n", filename, username, permission);
+    fclose(fp);
 }
 
 void handle_register_ss(Message* msg, Message* response) {
@@ -195,9 +251,15 @@ void handle_view(Message* msg, Message* response) {
             // Check if user is owner
             if (strcmp(info->owner, msg->username) == 0) {
                 has_access = 1;
+            } else {
+                // Check ACL
+                char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
+                snprintf(acl_key, sizeof(acl_key), "%s:%s", keys[i], msg->username);
+                int* perm = (int*)hashmap_get(acl_registry, acl_key);
+                if (perm && *perm > PERM_NONE) {
+                    has_access = 1;
+                }
             }
-            // Note: In a complete implementation, we would also check ACL here
-            // For now, we'll show files owned by the user or all files with -a
         }
         
         if (!has_access) continue;
@@ -341,9 +403,9 @@ void handle_delete(Message* msg, Message* response) {
 
 void handle_list(Message* msg, Message* response) {
     (void)msg;  // Mark as intentionally unused
-    char keys[1000][MAX_USERNAME];
+    char keys[1000][MAX_FILENAME];  // Use MAX_FILENAME to match hashmap_get_keys signature
     int count = 0;
-    hashmap_get_keys(user_registry, (char(*)[MAX_FILENAME])keys, &count);
+    hashmap_get_keys(user_registry, keys, &count);
     
     response->data[0] = '\0';
     int pos = 0;
@@ -702,6 +764,17 @@ void handle_approve_request(Message* msg, Message* response) {
             req->pending = 0;
             response->error_code = SUCCESS;
             snprintf(response->data, BUFFER_SIZE, "Access granted to %s", requester);
+            
+            // Update ACL registry
+            char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
+            snprintf(acl_key, sizeof(acl_key), "%s:%s", filename, requester);
+            int* perm = malloc(sizeof(int));
+            *perm = PERM_READ;  // Access request grants read permission
+            hashmap_put(acl_registry, acl_key, perm);
+            
+            // Persist ACL entry
+            save_acl_entry(filename, requester, *perm);
+            
             log_message("NAME_SERVER", "INFO", "AccessApproved: %s for %s by %s", 
                         filename, requester, msg->username);
         } else {
@@ -747,6 +820,87 @@ void handle_deny_request(Message* msg, Message* response) {
     snprintf(response->data, BUFFER_SIZE, "Access denied to %s", requester);
     log_message("NAME_SERVER", "INFO", "AccessDenied: %s for %s by %s", 
                 filename, requester, msg->username);
+}
+
+void handle_addaccess(Message* msg, Message* response) {
+    // Parse: target_user:permission (R or W) from msg->data
+    char target_user[MAX_USERNAME];
+    char permission;
+    if (sscanf(msg->data, "%[^:]:%c", target_user, &permission) != 2) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Invalid parameters");
+        return;
+    }
+    
+    // Get file info
+    FileInfo* file = (FileInfo*)hashmap_get(file_registry, msg->filename);
+    if (!file) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "File %s not found", msg->filename);
+        return;
+    }
+    
+    // Check ownership
+    if (strcmp(file->owner, msg->username) != 0) {
+        response->error_code = ERR_UNAUTHORIZED;
+        strcpy(response->data, "Only owner can grant access");
+        return;
+    }
+    
+    // Get SS info
+    StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, file->ss_id);
+    if (!ss || !ss->connected) {
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        strcpy(response->data, "Storage server unavailable");
+        return;
+    }
+    
+    // Forward to storage server
+    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in ss_addr;
+    memset(&ss_addr, 0, sizeof(ss_addr));
+    ss_addr.sin_family = AF_INET;
+    ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
+    ss_addr.sin_port = htons(ss->nm_port);
+    
+    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        strcpy(response->data, "Failed to connect to storage server");
+        return;
+    }
+    
+    Message ss_msg;
+    memset(&ss_msg, 0, sizeof(Message));
+    ss_msg.msg_type = MSG_SS_COMMAND;
+    ss_msg.command = CMD_ADDACCESS;
+    strncpy(ss_msg.filename, msg->filename, MAX_FILENAME - 1);
+    strncpy(ss_msg.username, msg->username, MAX_USERNAME - 1);
+    snprintf(ss_msg.data, BUFFER_SIZE, "%s:%c", target_user, permission);
+    
+    send_message(ss_socket, &ss_msg);
+    
+    Message ss_response;
+    if (receive_message(ss_socket, &ss_response) >= 0 && ss_response.error_code == SUCCESS) {
+        // Update ACL registry in name server
+        char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
+        snprintf(acl_key, sizeof(acl_key), "%s:%s", msg->filename, target_user);
+        int* perm = malloc(sizeof(int));
+        *perm = (permission == 'W') ? (PERM_READ | PERM_WRITE) : PERM_READ;
+        hashmap_put(acl_registry, acl_key, perm);
+        
+        // Persist ACL entry
+        save_acl_entry(msg->filename, target_user, *perm);
+        
+        response->error_code = SUCCESS;
+        snprintf(response->data, BUFFER_SIZE, "Access granted to %s", target_user);
+        log_message("NAME_SERVER", "INFO", "ADDACCESS: %s granted %c permission on %s to %s",
+                   msg->username, permission, msg->filename, target_user);
+    } else {
+        response->error_code = ss_response.error_code;
+        strcpy(response->data, ss_response.data);
+    }
+    
+    close(ss_socket);
 }
 
 void* handle_client(void* arg) {
@@ -810,6 +964,9 @@ void* handle_client(void* arg) {
                     case CMD_DENYREQUEST:
                         handle_deny_request(&msg, &response);
                         break;
+                    case CMD_ADDACCESS:
+                        handle_addaccess(&msg, &response);
+                        break;
                     default:
                         response.error_code = ERR_INVALID_COMMAND;
                         snprintf(response.data, BUFFER_SIZE, "Command not implemented");
@@ -866,6 +1023,7 @@ int main() {
     
     init_name_server();
     load_file_registry();
+    load_acl_registry();
     
     // BONUS: Start heartbeat monitor thread
     pthread_t heartbeat_thread;

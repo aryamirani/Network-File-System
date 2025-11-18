@@ -357,12 +357,12 @@ void cmd_write(char* filename, int sentence_index) {
             break;
         }
         
-        // Parse word_index and word
+        // Parse word_index and content (rest of line)
         int word_index;
-        char word[MAX_WORD_LENGTH];
-        if (sscanf(line, "%d %s", &word_index, word) == 2) {
-            pos += snprintf(write_data + pos, BUFFER_SIZE - pos, "%d|%s|", word_index, word);
-            printf("Added edit: word %d = \"%s\"\n", word_index, word);
+        char content[512];
+        if (sscanf(line, "%d %[^\n]", &word_index, content) == 2) {
+            pos += snprintf(write_data + pos, BUFFER_SIZE - pos, "%d|%s|", word_index, content);
+            printf("Added edit: word %d = \"%s\"\n", word_index, content);
         } else {
             printf("Invalid format. Use: <word_index> <content>\n");
         }
@@ -708,14 +708,17 @@ void cmd_stream(char* filename) {
             while (word_start) {
                 word_start += 6;  // Skip |WORD|
                 char* word_end = strstr(word_start, "|WORD|");
+                int word_len;
                 if (word_end) {
-                    *word_end = '\0';
+                    word_len = word_end - word_start;
+                } else {
+                    word_len = strlen(word_start);
                 }
-                printf("%s ", word_start);
+                printf("%.*s ", word_len, word_start);
                 fflush(stdout);
                 usleep(100000);  // 0.1 second delay
                 if (!word_end) break;
-                word_start = word_end + 1;
+                word_start = word_end;
             }
             printf("\n\n");
         } else {
@@ -726,60 +729,27 @@ void cmd_stream(char* filename) {
     close(ss_socket);
 }
 
-void cmd_addaccess(char* filename, char* target_user) {
+void cmd_addaccess(char* filename, char* target_user, char permission) {
     Message msg;
     memset(&msg, 0, sizeof(Message));
     msg.msg_type = MSG_COMMAND;
-    msg.command = CMD_READ;
+    msg.command = CMD_ADDACCESS;
     strncpy(msg.username, username, MAX_USERNAME - 1);
     strncpy(msg.filename, filename, MAX_FILENAME - 1);
+    snprintf(msg.data, BUFFER_SIZE, "%s:%c", target_user, permission);
     
     send_message(nm_socket, &msg);
     
     Message response;
-    if (receive_message(nm_socket, &response) < 0 || response.error_code != SUCCESS) {
-        printf("ERROR: Failed to get storage server info\n\n");
-        return;
-    }
-    
-    char ss_ip[64];
-    int ss_port;
-    sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port);
-    
-    // Connect to SS
-    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in ss_addr;
-    memset(&ss_addr, 0, sizeof(ss_addr));
-    ss_addr.sin_family = AF_INET;
-    ss_addr.sin_addr.s_addr = inet_addr(ss_ip);
-    ss_addr.sin_port = htons(ss_port);
-    
-    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
-        printf("ERROR: Failed to connect to storage server\n\n");
-        close(ss_socket);
-        return;
-    }
-    
-    // Send ADDACCESS to SS
-    Message ss_msg;
-    memset(&ss_msg, 0, sizeof(Message));
-    ss_msg.command = CMD_ADDACCESS;
-    strncpy(ss_msg.username, username, MAX_USERNAME - 1);
-    strncpy(ss_msg.filename, filename, MAX_FILENAME - 1);
-    strncpy(ss_msg.data, target_user, BUFFER_SIZE - 1);
-    
-    send_message(ss_socket, &ss_msg);
-    
-    Message ss_response;
-    if (receive_message(ss_socket, &ss_response) >= 0) {
-        if (ss_response.error_code == SUCCESS) {
+    if (receive_message(nm_socket, &response) >= 0) {
+        if (response.error_code == SUCCESS) {
             printf("Access granted to %s\n\n", target_user);
         } else {
-            printf("ERROR: %s\n\n", get_error_message(ss_response.error_code));
+            printf("ERROR: %s\n\n", get_error_message(response.error_code));
         }
+    } else {
+        printf("ERROR: Failed to communicate with name server\n\n");
     }
-    
-    close(ss_socket);
 }
 
 void cmd_remaccess(char* filename, char* target_user) {
@@ -1487,7 +1457,8 @@ void command_loop() {
         char command[64];
         char arg1[MAX_FILENAME];
         char arg2[64];
-        int args = sscanf(line, "%s %s %s", command, arg1, arg2);
+        char arg3[64];
+        int args = sscanf(line, "%s %s %s %s", command, arg1, arg2, arg3);
         
         if (args < 1) {
             continue;
@@ -1561,9 +1532,30 @@ void command_loop() {
             }
         } else if (strcmp(command, "ADDACCESS") == 0) {
             if (args < 3) {
-                printf("Usage: ADDACCESS <filename> <username>\n\n");
+                printf("Usage: ADDACCESS [-R|-W] <filename> <username>\n\n");
             } else {
-                cmd_addaccess(arg1, arg2);
+                char permission = 'W';  // Default to write access
+                char* fname = arg1;
+                char* uname = arg2;
+                
+                // Check if first arg is a flag
+                if (arg1[0] == '-') {
+                    if (args < 4) {
+                        printf("Usage: ADDACCESS [-R|-W] <filename> <username>\n\n");
+                        continue;
+                    }
+                    if (strcmp(arg1, "-R") == 0) {
+                        permission = 'R';
+                    } else if (strcmp(arg1, "-W") == 0) {
+                        permission = 'W';
+                    } else {
+                        printf("Invalid flag. Use -R for read or -W for write\n\n");
+                        continue;
+                    }
+                    fname = arg2;
+                    uname = arg3;
+                }
+                cmd_addaccess(fname, uname, permission);
             }
         } else if (strcmp(command, "REMACCESS") == 0) {
             if (args < 3) {
