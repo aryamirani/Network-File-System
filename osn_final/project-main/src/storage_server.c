@@ -404,38 +404,40 @@ void handle_write_commit(Message* msg, Message* response) {
         return;
     }
     
-    // For empty files, only sentence 0 is valid
+    // For empty files, only sentence 0 is valid for the first write
     if (num_sentences == 0) {
-        if (sentence_index > 0) {
+        if (sentence_index != 0) {
             response->error_code = ERR_INVALID_INDEX;
-            snprintf(response->data, BUFFER_SIZE, "Sentence index out of range (file is empty)");
+            snprintf(response->data, BUFFER_SIZE, "Can only write to sentence 0 in an empty file");
             pthread_mutex_unlock(&file_mutex);
             return;
         }
     } else {
-        // For non-empty files
+        // For non-empty files, allow writing to any existing sentence or appending a new one
         if (sentence_index > num_sentences) {
             response->error_code = ERR_INVALID_INDEX;
-            snprintf(response->data, BUFFER_SIZE, "Sentence index out of range");
+            snprintf(response->data, BUFFER_SIZE, "Sentence index out of range (max %d)", num_sentences);
             pthread_mutex_unlock(&file_mutex);
             return;
         }
         
         // If trying to append (sentence_index == num_sentences), 
-        // check if last sentence has a delimiter
+        // check if the file is not empty and last sentence has a delimiter
         if (sentence_index == num_sentences) {
-            char last_sentence[MAX_SENTENCE_LENGTH];
-            strncpy(last_sentence, sentences[num_sentences - 1], MAX_SENTENCE_LENGTH - 1);
-            int len = strlen(last_sentence);
-            
-            // Check if last sentence ends with a delimiter
-            if (len > 0) {
-                char last_char = last_sentence[len - 1];
-                if (last_char != '.' && last_char != '!' && last_char != '?') {
-                    response->error_code = ERR_INVALID_INDEX;
-                    snprintf(response->data, BUFFER_SIZE, "Sentence index out of range");
-                    pthread_mutex_unlock(&file_mutex);
-                    return;
+            if (num_sentences > 0) {  // Only check delimiter if there are existing sentences
+                char last_sentence[MAX_SENTENCE_LENGTH];
+                strncpy(last_sentence, sentences[num_sentences - 1], MAX_SENTENCE_LENGTH - 1);
+                int len = strlen(last_sentence);
+                
+                // Check if last sentence ends with a delimiter
+                if (len > 0) {
+                    char last_char = last_sentence[len - 1];
+                    if (last_char != '.' && last_char != '!' && last_char != '?') {
+                        response->error_code = ERR_INVALID_INDEX;
+                        snprintf(response->data, BUFFER_SIZE, "Cannot append - last sentence must end with a delimiter (.!?)");
+                        pthread_mutex_unlock(&file_mutex);
+                        return;
+                    }
                 }
             }
         }

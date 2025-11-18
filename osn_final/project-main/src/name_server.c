@@ -391,12 +391,84 @@ void handle_delete(Message* msg, Message* response) {
         return;
     }
     
-    hashmap_remove(file_registry, msg->filename);
-    lru_remove(file_cache, msg->filename);
-    save_file_registry();
+    // Get storage server info
+    StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, info->ss_id);
+    if (!ss || !ss->connected) {
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        snprintf(response->data, BUFFER_SIZE, "Storage server is not available");
+        return;
+    }
     
-    response->error_code = SUCCESS;
-    snprintf(response->data, BUFFER_SIZE, "File %s deleted", msg->filename);
+    // Forward delete request to storage server
+    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
+    if (ss_socket < 0) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to create socket");
+        return;
+    }
+    
+    struct sockaddr_in ss_addr;
+    memset(&ss_addr, 0, sizeof(ss_addr));
+    ss_addr.sin_family = AF_INET;
+    ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
+    ss_addr.sin_port = htons(ss->client_port);
+    
+    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
+        close(ss_socket);
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        snprintf(response->data, BUFFER_SIZE, "Failed to connect to storage server");
+        return;
+    }
+    
+    // Send delete command to storage server
+    Message ss_msg;
+    memset(&ss_msg, 0, sizeof(Message));
+    ss_msg.msg_type = MSG_COMMAND;
+    ss_msg.command = CMD_DELETE;
+    strncpy(ss_msg.username, msg->username, MAX_USERNAME - 1);
+    strncpy(ss_msg.filename, msg->filename, MAX_FILENAME - 1);
+    
+    if (send(ss_socket, &ss_msg, sizeof(Message), 0) < 0) {
+        close(ss_socket);
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to send delete request to storage server");
+        return;
+    }
+    
+    // Wait for response from storage server
+    Message ss_response;
+    if (recv(ss_socket, &ss_response, sizeof(Message), 0) <= 0) {
+        close(ss_socket);
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to receive response from storage server");
+        return;
+    }
+    
+    close(ss_socket);
+    
+    // Only remove from registry if storage server deletion was successful
+    if (ss_response.error_code == SUCCESS) {
+        // Remove from storage server's file list
+        for (int i = 0; i < ss->file_count; i++) {
+            if (strcmp(ss->files[i], msg->filename) == 0) {
+                // Remove file from ss->files array
+                for (int j = i; j < ss->file_count - 1; j++) {
+                    strncpy(ss->files[j], ss->files[j+1], MAX_FILENAME - 1);
+                }
+                ss->file_count--;
+                break;
+            }
+        }
+        
+        // Remove from registry and cache
+        hashmap_remove(file_registry, msg->filename);
+        lru_remove(file_cache, msg->filename);
+        save_file_registry();
+    }
+    
+    // Forward the storage server's response
+    response->error_code = ss_response.error_code;
+    strncpy(response->data, ss_response.data, BUFFER_SIZE - 1);
     
     log_message("NAME_SERVER", "INFO", "File deleted: %s by %s", msg->filename, msg->username);
 }

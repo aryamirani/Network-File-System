@@ -96,13 +96,17 @@ void cmd_view(char* args) {
     int show_details = 0;
     
     if (args != NULL && strlen(args) > 0) {
-        if (strstr(args, "-a") != NULL) {
-            show_all = 1;
-        }
-        if (strstr(args, "-l") != NULL) {
-            show_details = 1;
+        // Look for -a or -l in the beginning of the argument, possibly combined
+        if (args[0] == '-') {
+            if (strchr(args, 'a') != NULL) {
+                show_all = 1;
+            }
+            if (strchr(args, 'l') != NULL) {
+                show_details = 1;
+            }
         }
     }
+    
     
     // Pack flags into data field: "flags:a:l" format
     snprintf(msg.data, BUFFER_SIZE, "flags:%d:%d", show_all, show_details);
