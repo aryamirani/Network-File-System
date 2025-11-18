@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 
 // Configuration
 #define NM_PORT 5000
@@ -43,6 +44,7 @@
 #define ERR_NO_STORAGE_SERVERS 11
 #define ERR_INVALID_PARAMETERS 12
 #define ERR_EXEC_FAILED 13
+#define ERR_FILE_IN_USE 14
 
 // Message types
 #define MSG_REGISTER_SS 1

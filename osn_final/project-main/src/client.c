@@ -760,56 +760,23 @@ void cmd_remaccess(char* filename, char* target_user) {
     Message msg;
     memset(&msg, 0, sizeof(Message));
     msg.msg_type = MSG_COMMAND;
-    msg.command = CMD_READ;
+    msg.command = CMD_REMACCESS;
     strncpy(msg.username, username, MAX_USERNAME - 1);
     strncpy(msg.filename, filename, MAX_FILENAME - 1);
+    strncpy(msg.data, target_user, MAX_USERNAME - 1);
     
     send_message(nm_socket, &msg);
     
     Message response;
-    if (receive_message(nm_socket, &response) < 0 || response.error_code != SUCCESS) {
-        printf("ERROR: Failed to get storage server info\n\n");
-        return;
-    }
-    
-    char ss_ip[64];
-    int ss_port;
-    sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port);
-    
-    // Connect to SS
-    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in ss_addr;
-    memset(&ss_addr, 0, sizeof(ss_addr));
-    ss_addr.sin_family = AF_INET;
-    ss_addr.sin_addr.s_addr = inet_addr(ss_ip);
-    ss_addr.sin_port = htons(ss_port);
-    
-    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
-        printf("ERROR: Failed to connect to storage server\n\n");
-        close(ss_socket);
-        return;
-    }
-    
-    // Send REMACCESS to SS
-    Message ss_msg;
-    memset(&ss_msg, 0, sizeof(Message));
-    ss_msg.command = CMD_REMACCESS;
-    strncpy(ss_msg.username, username, MAX_USERNAME - 1);
-    strncpy(ss_msg.filename, filename, MAX_FILENAME - 1);
-    strncpy(ss_msg.data, target_user, BUFFER_SIZE - 1);
-    
-    send_message(ss_socket, &ss_msg);
-    
-    Message ss_response;
-    if (receive_message(ss_socket, &ss_response) >= 0) {
-        if (ss_response.error_code == SUCCESS) {
+    if (receive_message(nm_socket, &response) >= 0) {
+        if (response.error_code == SUCCESS) {
             printf("Access revoked from %s\n\n", target_user);
         } else {
-            printf("ERROR: %s\n\n", get_error_message(ss_response.error_code));
+            printf("ERROR: %s\n\n", get_error_message(response.error_code));
         }
+    } else {
+        printf("ERROR: Failed to communicate with name server\n\n");
     }
-    
-    close(ss_socket);
 }
 
 void cmd_exec(char* filename) {

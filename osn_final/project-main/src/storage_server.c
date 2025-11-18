@@ -1,7 +1,42 @@
 #include "../include/common.h"
 #include "../include/sentence_parser.h"
+
+// File locking functions using fcntl
+static int lock_file(int fd) {
+    struct flock fl;
+    memset(&fl, 0, sizeof(fl));
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    return fcntl(fd, F_SETLK, &fl);
+}
+
+static int try_lock_file(int fd) {
+    struct flock fl;
+    memset(&fl, 0, sizeof(fl));
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    // Use F_GETLK to check if we can get the lock without blocking
+    struct flock fl_check = fl;
+    if (fcntl(fd, F_GETLK, &fl_check) == -1) {
+        return -1;
+    }
+    if (fl_check.l_type != F_UNLCK) {
+        return -1; // Lock is held by someone else
+    }
+    // Try to get the lock non-blocking
+    return fcntl(fd, F_SETLK, &fl);
+}
+
+static int unlock_file(int fd) {
+    struct flock fl;
+    memset(&fl, 0, sizeof(fl));
+    fl.l_type = F_UNLCK;
+    fl.l_whence = SEEK_SET;
+    return fcntl(fd, F_SETLK, &fl);
+}
 #include <signal.h>
 #include <fcntl.h>
+#include <ctype.h>
 
 #define SS_CLIENT_PORT 7000
 #define SS_ID "SS1"
@@ -104,36 +139,77 @@ void* heartbeat_thread(void* arg) {
 }
 
 int load_file_content(const char* filename, char* content, int max_len) {
-    char filepath[MAX_PATH];
-    snprintf(filepath, MAX_PATH, "data/files/%s", filename);
-    
-    FILE* fp = fopen(filepath, "r");
-    if (!fp) {
+    if (!filename || !content || max_len <= 0) {
+        fprintf(stderr, "Invalid parameters to load_file_content\n");
         return -1;
     }
     
-    int bytes_read = fread(content, 1, max_len - 1, fp);
-    content[bytes_read] = '\0';
-    fclose(fp);
+    char filepath[MAX_PATH];
+    snprintf(filepath, MAX_PATH, "data/files/%s", filename);
     
-    return bytes_read;
+    // First check if file exists and is readable
+    if (access(filepath, R_OK) != 0) {
+        fprintf(stderr, "File %s does not exist or is not readable: %s\n", filepath, strerror(errno));
+        return -1;
+    }
+    
+    // Open the file
+    int fd = open(filepath, O_RDONLY);
+    if (fd == -1) {
+        fprintf(stderr, "Failed to open %s: %s\n", filepath, strerror(errno));
+        return -1;
+    }
+    
+    // Read the content directly using read() instead of FILE* to avoid locking issues
+    ssize_t bytes_read = read(fd, content, max_len - 1);
+    if (bytes_read < 0) {
+        fprintf(stderr, "Failed to read from %s: %s\n", filepath, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    
+    content[bytes_read] = '\0';
+    close(fd);
+    
+    return (int)bytes_read;
 }
 
 int save_file_content(const char* filename, const char* content) {
-    char filepath[MAX_PATH];
-    snprintf(filepath, MAX_PATH, "data/files/%s", filename);
-    
-    FILE* fp = fopen(filepath, "w");
-    if (!fp) {
-        log_message("STORAGE_SERVER", "ERROR", "Failed to create file %s", filepath);
+    if (!filename || !content) {
         return -1;
     }
     
-    fputs(content, fp);
-    fclose(fp);
+    char filepath[MAX_PATH];
+    snprintf(filepath, MAX_PATH, "data/files/%s", filename);
     
-    log_message("STORAGE_SERVER", "INFO", "File saved: %s (%lu bytes)", filename, strlen(content));
-    return 0;
+    // Create the data/files directory if it doesn't exist
+    char dirpath[MAX_PATH];
+    snprintf(dirpath, MAX_PATH, "data/files");
+    mkdir(dirpath, 0777);
+    
+    // Use open() with O_CREAT | O_WRONLY | O_TRUNC to ensure we can write
+    int fd = open(filepath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd == -1) {
+        return -1;
+    }
+    
+    // Get an exclusive lock on the file
+    if (lock_file(fd) == -1) {
+        close(fd);
+        return -1;
+    }
+    
+    // Write the content
+    ssize_t bytes_written = write(fd, content, strlen(content));
+    
+    // Ensure all data is written to disk
+    fsync(fd);
+    
+    // Release the lock and close the file
+    unlock_file(fd);
+    close(fd);
+    
+    return (bytes_written < 0) ? -1 : 0;
 }
 
 // Load entire file content into dynamically allocated string
@@ -327,20 +403,26 @@ void handle_read_file(Message* msg, Message* response) {
     
     if (!check_access(msg->filename, msg->username, PERM_READ)) {
         response->error_code = ERR_UNAUTHORIZED;
-        snprintf(response->data, BUFFER_SIZE, "No read access");
+        snprintf(response->data, BUFFER_SIZE, "No read access to file '%s'", msg->filename);
+        log_message("STORAGE_SERVER", "WARN", "Access denied reading %s (user: %s)", 
+                   msg->filename, msg->username);
         pthread_mutex_unlock(&file_mutex);
         return;
     }
     
+    // Load file content
     char content[BUFFER_SIZE];
-    if (load_file_content(msg->filename, content, BUFFER_SIZE) < 0) {
+    int content_len = load_file_content(msg->filename, content, BUFFER_SIZE);
+    if (content_len < 0) {
         response->error_code = ERR_FILE_NOT_FOUND;
-        snprintf(response->data, BUFFER_SIZE, "File not found");
+        snprintf(response->data, BUFFER_SIZE, "File '%s' not found or cannot be read", msg->filename);
+        log_message("STORAGE_SERVER", "ERROR", "Failed to read file %s (user: %s)", 
+                   msg->filename, msg->username);
         pthread_mutex_unlock(&file_mutex);
         return;
     }
     
-    // Update access time
+    // Update last accessed time
     FileInfo info;
     ACLEntry acl[MAX_ACL_ENTRIES];
     int acl_count = 0;
@@ -349,13 +431,16 @@ void handle_read_file(Message* msg, Message* response) {
         info.accessed = time(NULL);
         strncpy(info.last_accessed_by, msg->username, MAX_USERNAME - 1);
         save_metadata(msg->filename, &info, acl, acl_count);
+    } else {
+        log_message("STORAGE_SERVER", "WARN", "Failed to update metadata for %s", msg->filename);
     }
     
     response->error_code = SUCCESS;
     strncpy(response->data, content, BUFFER_SIZE - 1);
     response->data_len = strlen(content);
     
-    log_message("STORAGE_SERVER", "INFO", "File read: %s by %s", msg->filename, msg->username);
+    log_message("STORAGE_SERVER", "INFO", "File read: %s (user: %s, size: %d)", 
+               msg->filename, msg->username, content_len);
     
     pthread_mutex_unlock(&file_mutex);
 }
@@ -413,33 +498,12 @@ void handle_write_commit(Message* msg, Message* response) {
             return;
         }
     } else {
-        // For non-empty files, allow writing to any existing sentence or appending a new one
+        // Allow writing to any existing sentence or appending one past the last sentence
         if (sentence_index > num_sentences) {
             response->error_code = ERR_INVALID_INDEX;
             snprintf(response->data, BUFFER_SIZE, "Sentence index out of range (max %d)", num_sentences);
             pthread_mutex_unlock(&file_mutex);
             return;
-        }
-        
-        // If trying to append (sentence_index == num_sentences), 
-        // check if the file is not empty and last sentence has a delimiter
-        if (sentence_index == num_sentences) {
-            if (num_sentences > 0) {  // Only check delimiter if there are existing sentences
-                char last_sentence[MAX_SENTENCE_LENGTH];
-                strncpy(last_sentence, sentences[num_sentences - 1], MAX_SENTENCE_LENGTH - 1);
-                int len = strlen(last_sentence);
-                
-                // Check if last sentence ends with a delimiter
-                if (len > 0) {
-                    char last_char = last_sentence[len - 1];
-                    if (last_char != '.' && last_char != '!' && last_char != '?') {
-                        response->error_code = ERR_INVALID_INDEX;
-                        snprintf(response->data, BUFFER_SIZE, "Cannot append - last sentence must end with a delimiter (.!?)");
-                        pthread_mutex_unlock(&file_mutex);
-                        return;
-                    }
-                }
-            }
         }
     }
     
@@ -447,8 +511,33 @@ void handle_write_commit(Message* msg, Message* response) {
     char sentence[MAX_SENTENCE_LENGTH];
     if (sentence_index < num_sentences) {
         strncpy(sentence, sentences[sentence_index], MAX_SENTENCE_LENGTH - 1);
+        sentence[MAX_SENTENCE_LENGTH - 1] = '\0';
     } else {
-        sentence[0] = '\0';  // New sentence to append
+        sentence[0] = '\0';
+        
+        // If trying to append (sentence_index == num_sentences), 
+        // check if the last sentence has a delimiter (only if not empty file)
+        if (sentence_index > 0) {
+            char last_sentence[MAX_SENTENCE_LENGTH];
+            strncpy(last_sentence, sentences[num_sentences - 1], MAX_SENTENCE_LENGTH - 1);
+            last_sentence[MAX_SENTENCE_LENGTH - 1] = '\0';
+            int len = strlen(last_sentence);
+            
+            // Check if last sentence ends with a delimiter
+            if (len > 0) {
+                char last_char = last_sentence[len - 1];
+                if (last_char != '.' && last_char != '!' && last_char != '?') {
+                    // Allow appending if the new content starts with a space or the last character is a space
+                    if (sentence[0] != ' ' && len > 0 && last_char != ' ') {
+                        response->error_code = ERR_INVALID_INDEX;
+                        snprintf(response->data, BUFFER_SIZE, 
+                                "Cannot append - either end the last sentence with a delimiter (.!?) or start the new content with a space");
+                        pthread_mutex_unlock(&file_mutex);
+                        return;
+                    }
+                }
+            }
+        }
     }
     
     // Apply all edits
@@ -483,24 +572,36 @@ void handle_write_commit(Message* msg, Message* response) {
     char result_sentences[MAX_SENTENCES][MAX_SENTENCE_LENGTH];
     int result_count = 0;
     
-    // Copy sentences before
+    // Copy sentences before the target sentence
     for (int i = 0; i < sentence_index && i < num_sentences; i++) {
         strncpy(result_sentences[result_count++], sentences[i], MAX_SENTENCE_LENGTH - 1);
     }
     
-    // Add new sentences
+    // Add new sentences from the edited sentence
     for (int i = 0; i < new_sent_count; i++) {
-        strncpy(result_sentences[result_count++], new_sentences[i], MAX_SENTENCE_LENGTH - 1);
+        // Trim leading/trailing whitespace from each new sentence
+        char *trimmed = new_sentences[i];
+        while (isspace(*trimmed)) trimmed++;
+        int len = strlen(trimmed);
+        while (len > 0 && isspace(trimmed[len-1])) len--;
+        trimmed[len] = '\0';
+        
+        if (len > 0) {  // Only add non-empty sentences
+            strncpy(result_sentences[result_count], trimmed, MAX_SENTENCE_LENGTH - 1);
+            result_count++;
+        }
     }
     
-    // Copy sentences after
+    // Copy sentences after the target sentence
     for (int i = sentence_index + 1; i < num_sentences; i++) {
         strncpy(result_sentences[result_count++], sentences[i], MAX_SENTENCE_LENGTH - 1);
     }
     
     // Rebuild full text
-    char new_content[BUFFER_SIZE];
-    rebuild_text(result_sentences, result_count, new_content, BUFFER_SIZE);
+    // Use larger buffer for content to prevent truncation
+    #define LARGE_BUFFER_SIZE (BUFFER_SIZE * 2)
+    char new_content[LARGE_BUFFER_SIZE] = {0};
+    rebuild_text(result_sentences, result_count, new_content, LARGE_BUFFER_SIZE - 1);
     
     // Save file
     save_file_content(msg->filename, new_content);
@@ -546,20 +647,42 @@ void handle_delete_file(Message* msg, Message* response) {
         return;
     }
     
-    // Delete file
+    // First try to get an exclusive lock on the file to ensure no one is using it
     char filepath[MAX_PATH];
     snprintf(filepath, MAX_PATH, "data/files/%s", msg->filename);
-    unlink(filepath);
+    
+    int fd = open(filepath, O_RDWR);
+    if (fd != -1) {
+        // If we can't get an exclusive lock, someone else is using the file
+        if (try_lock_file(fd) == -1) {
+            close(fd);
+            response->error_code = ERR_FILE_IN_USE;
+            snprintf(response->data, BUFFER_SIZE, "File is currently in use");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+        // We have the lock, now we can safely delete
+        unlock_file(fd);
+        close(fd);
+    }
+    
+    // Delete file
+    if (unlink(filepath) != 0 && errno != ENOENT) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to delete file");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
     
     // Delete metadata
     char metapath[MAX_PATH];
     snprintf(metapath, MAX_PATH, "data/metadata/%s.meta", msg->filename);
-    unlink(metapath);
+    unlink(metapath);  // Don't care if this fails
     
     // Delete undo
     char undopath[MAX_PATH];
     snprintf(undopath, MAX_PATH, "data/undo/%s.undo", msg->filename);
-    unlink(undopath);
+    unlink(undopath);  // Don't care if this fails
     
     response->error_code = SUCCESS;
     snprintf(response->data, BUFFER_SIZE, "File deleted");
@@ -743,13 +866,37 @@ void handle_add_access(Message* msg, Message* response) {
         return;
     }
     
-    // Parse username and permission from data (format: username:R or username:W)
+    // Parse username and permission from data (format: username:permission)
     char target_user[MAX_USERNAME];
-    char perm_char = 'W';  // Default to write
-    if (sscanf(msg->data, "%[^:]:%c", target_user, &perm_char) < 1) {
-        sscanf(msg->data, "%s", target_user);  // Fallback to just username
+    char* colon = strchr(msg->data, ':');
+    if (!colon) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        snprintf(response->data, BUFFER_SIZE, "Invalid format. Expected username:permission");
+        pthread_mutex_unlock(&file_mutex);
+        return;
     }
     
+    // Copy the target username (everything before the colon)
+    size_t user_len = colon - msg->data;
+    if (user_len >= MAX_USERNAME) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        snprintf(response->data, BUFFER_SIZE, "Username too long");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    strncpy(target_user, msg->data, user_len);
+    target_user[user_len] = '\0';
+    
+    // Get the permission character (should be R or W)
+    char perm_char = colon[1];
+    if (perm_char != 'R' && perm_char != 'W') {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        snprintf(response->data, BUFFER_SIZE, "Invalid permission. Use R for read or W for write");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Set the permission - W gives both read and write, R gives read only
     int permission = (perm_char == 'R') ? PERM_READ : (PERM_READ | PERM_WRITE);
     
     // Check if user already in ACL
@@ -883,6 +1030,24 @@ void handle_fileinfo(Message* msg, Message* response) {
     int sentence_count = 0;
     if (load_file_content(msg->filename, content, BUFFER_SIZE) >= 0) {
         get_text_stats(content, NULL, NULL, &sentence_count);
+    }
+    
+    // Rebuild content from sentences
+    char new_content[BUFFER_SIZE] = "";
+    char result_sentences[MAX_SENTENCES][MAX_SENTENCE_LENGTH];
+    int result_count = parse_sentences(content, result_sentences, MAX_SENTENCES);
+    for (int i = 0; i < result_count; i++) {
+        if (i > 0) {
+            // Only add space if the previous sentence doesn't end with a delimiter
+            int prev_len = strlen(result_sentences[i-1]);
+            if (prev_len > 0) {
+                char last_char = result_sentences[i-1][prev_len-1];
+                if (last_char != '.' && last_char != '!' && last_char != '?') {
+                    strncat(new_content, " ", BUFFER_SIZE - strlen(new_content) - 1);
+                }
+            }
+        }
+        strncat(new_content, result_sentences[i], BUFFER_SIZE - strlen(new_content) - 1);
     }
     
     // Build response with complete file information

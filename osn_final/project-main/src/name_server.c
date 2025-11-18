@@ -10,8 +10,11 @@ HashMap* ss_registry;    // ss_id -> StorageServerInfo*
 HashMap* sentence_locks; // "filename:index" -> SentenceLock*
 LRUCache* file_cache;    // Recent file lookups
 HashMap* access_requests;  // BONUS: "filename:username" -> AccessRequest*
-HashMap* acl_registry;   // "filename:username" -> permission (int*)
-pthread_mutex_t registry_lock;
+HashMap* acl_registry;   // "filename:username" -> ACLEntry*
+
+// Global mutexes for thread safety
+pthread_mutex_t file_mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t registry_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 int server_socket = -1;
 int running = 1;
@@ -30,7 +33,7 @@ void cleanup() {
     if (access_requests) hashmap_destroy(access_requests);
     if (acl_registry) hashmap_destroy(acl_registry);
     
-    pthread_mutex_destroy(&registry_lock);
+    pthread_mutex_destroy(&registry_mutex);
     
     log_message("NAME_SERVER", "INFO", "Server shutdown complete");
 }
@@ -50,7 +53,7 @@ void init_name_server() {
     access_requests = hashmap_create();  // BONUS
     acl_registry = hashmap_create();
     
-    pthread_mutex_init(&registry_lock, NULL);
+    pthread_mutex_init(&registry_mutex, NULL);
     
     // Create logs directory if it doesn't exist
     mkdir("logs", 0755);
@@ -162,6 +165,62 @@ void save_acl_entry(const char* filename, const char* username, int permission) 
     
     fprintf(fp, "%s|%s|%d\n", filename, username, permission);
     fclose(fp);
+}
+
+void remove_acl_entry(const char* filename, const char* username) {
+    // Create a temporary file
+    FILE* fp_in = fopen("data/acl_registry.txt", "r");
+    if (!fp_in) {
+        log_message("NAME_SERVER", "ERROR", "Failed to open ACL registry for reading");
+        return;
+    }
+    
+    FILE* fp_out = fopen("data/acl_registry.tmp", "w");
+    if (!fp_out) {
+        log_message("NAME_SERVER", "ERROR", "Failed to create temporary ACL registry");
+        fclose(fp_in);
+        return;
+    }
+    
+    char line[1024];
+    char file[MAX_FILENAME], user[MAX_USERNAME];
+    int perm;
+    int removed = 0;
+    
+    // Read each line from the original file
+    while (fgets(line, sizeof(line), fp_in)) {
+        // Parse the line
+        if (sscanf(line, "%[^|]|%[^|]|%d", file, user, &perm) == 3) {
+            // If this is not the entry to remove, write it to the temp file
+            if (strcmp(file, filename) != 0 || strcmp(user, username) != 0) {
+                fprintf(fp_out, "%s|%s|%d\n", file, user, perm);
+            } else {
+                removed = 1;
+            }
+        }
+    }
+    
+    fclose(fp_in);
+    fclose(fp_out);
+    
+    // Replace the original file with the temporary one
+    if (remove("data/acl_registry.txt") != 0) {
+        log_message("NAME_SERVER", "ERROR", "Failed to remove old ACL registry");
+        return;
+    }
+    
+    if (rename("data/acl_registry.tmp", "data/acl_registry.txt") != 0) {
+        log_message("NAME_SERVER", "ERROR", "Failed to update ACL registry");
+        // Try to restore the original file
+        rename("data/acl_registry.tmp", "data/acl_registry.txt");
+        return;
+    }
+    
+    if (removed) {
+        log_message("NAME_SERVER", "INFO", "Removed ACL entry for %s on %s", username, filename);
+    } else {
+        log_message("NAME_SERVER", "WARN", "ACL entry not found for %s on %s", username, filename);
+    }
 }
 
 void handle_register_ss(Message* msg, Message* response) {
@@ -376,11 +435,14 @@ void handle_read(Message* msg, Message* response) {
 }
 
 void handle_delete(Message* msg, Message* response) {
+    pthread_mutex_lock(&registry_mutex);
+    
     FileInfo* info = (FileInfo*)hashmap_get(file_registry, msg->filename);
     
     if (!info) {
         response->error_code = ERR_FILE_NOT_FOUND;
         snprintf(response->data, BUFFER_SIZE, "File %s not found", msg->filename);
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
@@ -388,6 +450,7 @@ void handle_delete(Message* msg, Message* response) {
     if (strcmp(info->owner, msg->username) != 0) {
         response->error_code = ERR_UNAUTHORIZED;
         snprintf(response->data, BUFFER_SIZE, "Only owner can delete file");
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
@@ -396,27 +459,30 @@ void handle_delete(Message* msg, Message* response) {
     if (!ss || !ss->connected) {
         response->error_code = ERR_STORAGE_SERVER_DOWN;
         snprintf(response->data, BUFFER_SIZE, "Storage server is not available");
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
     // Forward delete request to storage server
-    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
-    if (ss_socket < 0) {
+    int ss_sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (ss_sock < 0) {
         response->error_code = ERR_INTERNAL;
         snprintf(response->data, BUFFER_SIZE, "Failed to create socket");
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
     struct sockaddr_in ss_addr;
     memset(&ss_addr, 0, sizeof(ss_addr));
     ss_addr.sin_family = AF_INET;
-    ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
     ss_addr.sin_port = htons(ss->client_port);
+    inet_pton(AF_INET, ss->ip, &ss_addr.sin_addr);
     
-    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
-        close(ss_socket);
+    if (connect(ss_sock, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
+        close(ss_sock);
         response->error_code = ERR_STORAGE_SERVER_DOWN;
         snprintf(response->data, BUFFER_SIZE, "Failed to connect to storage server");
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
@@ -425,28 +491,49 @@ void handle_delete(Message* msg, Message* response) {
     memset(&ss_msg, 0, sizeof(Message));
     ss_msg.msg_type = MSG_COMMAND;
     ss_msg.command = CMD_DELETE;
-    strncpy(ss_msg.username, msg->username, MAX_USERNAME - 1);
     strncpy(ss_msg.filename, msg->filename, MAX_FILENAME - 1);
+    strncpy(ss_msg.username, msg->username, MAX_USERNAME - 1);
     
-    if (send(ss_socket, &ss_msg, sizeof(Message), 0) < 0) {
-        close(ss_socket);
+    if (send(ss_sock, &ss_msg, sizeof(Message), 0) <= 0) {
+        close(ss_sock);
         response->error_code = ERR_INTERNAL;
         snprintf(response->data, BUFFER_SIZE, "Failed to send delete request to storage server");
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
     // Wait for response from storage server
     Message ss_response;
-    if (recv(ss_socket, &ss_response, sizeof(Message), 0) <= 0) {
-        close(ss_socket);
+    if (recv(ss_sock, &ss_response, sizeof(Message), 0) <= 0) {
+        close(ss_sock);
         response->error_code = ERR_INTERNAL;
         snprintf(response->data, BUFFER_SIZE, "Failed to receive response from storage server");
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
-    close(ss_socket);
+    close(ss_sock);
     
-    // Only remove from registry if storage server deletion was successful
+    // If storage server successfully deleted the file, remove from registry
+    if (ss_response.error_code == SUCCESS) {
+        // Remove from file registry
+        hashmap_remove(file_registry, msg->filename);
+        
+        // Remove from cache if it exists
+        lru_remove(file_cache, msg->filename);
+        
+        // Save updated registry
+        save_file_registry();
+        
+        log_message("NAME_SERVER", "INFO", "File deleted: %s by %s", 
+                   msg->filename, msg->username);
+    }
+    
+    // Forward the storage server's response to the client
+    response->error_code = ss_response.error_code;
+    strncpy(response->data, ss_response.data, BUFFER_SIZE - 1);
+    
+    // If storage server successfully deleted the file, remove from registry
     if (ss_response.error_code == SUCCESS) {
         // Remove from storage server's file list
         for (int i = 0; i < ss->file_count; i++) {
@@ -464,13 +551,15 @@ void handle_delete(Message* msg, Message* response) {
         hashmap_remove(file_registry, msg->filename);
         lru_remove(file_cache, msg->filename);
         save_file_registry();
+        
+        log_message("NAME_SERVER", "INFO", "File deleted: %s by %s", msg->filename, msg->username);
     }
     
     // Forward the storage server's response
     response->error_code = ss_response.error_code;
     strncpy(response->data, ss_response.data, BUFFER_SIZE - 1);
     
-    log_message("NAME_SERVER", "INFO", "File deleted: %s by %s", msg->filename, msg->username);
+    pthread_mutex_unlock(&registry_mutex);
 }
 
 void handle_list(Message* msg, Message* response) {
@@ -499,14 +588,14 @@ void handle_lock_acquire(Message* msg, Message* response) {
     char lock_key[MAX_FILENAME + 32];
     snprintf(lock_key, sizeof(lock_key), "%s:%d", msg->filename, sentence_index);
     
-    pthread_mutex_lock(&registry_lock);
+    pthread_mutex_lock(&registry_mutex);
     
     // Check if file exists
     FileInfo* info = (FileInfo*)hashmap_get(file_registry, msg->filename);
     if (!info) {
         response->error_code = ERR_FILE_NOT_FOUND;
         snprintf(response->data, BUFFER_SIZE, "File not found");
-        pthread_mutex_unlock(&registry_lock);
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
@@ -517,7 +606,7 @@ void handle_lock_acquire(Message* msg, Message* response) {
         if (strcmp(existing_lock->locked_by, msg->username) == 0) {
             response->error_code = SUCCESS;
             snprintf(response->data, BUFFER_SIZE, "Lock already held by you");
-            pthread_mutex_unlock(&registry_lock);
+            pthread_mutex_unlock(&registry_mutex);
             log_message("NAME_SERVER", "INFO", "Lock re-acquired: %s by %s", lock_key, msg->username);
             return;
         }
@@ -525,7 +614,7 @@ void handle_lock_acquire(Message* msg, Message* response) {
         // Locked by another user
         response->error_code = ERR_FILE_LOCKED;
         snprintf(response->data, BUFFER_SIZE, "Sentence locked by %s", existing_lock->locked_by);
-        pthread_mutex_unlock(&registry_lock);
+        pthread_mutex_unlock(&registry_mutex);
         log_message("NAME_SERVER", "INFO", "Lock denied: %s (held by %s, requested by %s)", 
                    lock_key, existing_lock->locked_by, msg->username);
         return;
@@ -546,14 +635,14 @@ void handle_lock_acquire(Message* msg, Message* response) {
     if (!ss) {
         response->error_code = ERR_STORAGE_SERVER_DOWN;
         snprintf(response->data, BUFFER_SIZE, "Storage server unavailable");
-        pthread_mutex_unlock(&registry_lock);
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
     response->error_code = SUCCESS;
     snprintf(response->data, BUFFER_SIZE, "%s|%d", ss->ip, ss->client_port);
     
-    pthread_mutex_unlock(&registry_lock);
+    pthread_mutex_unlock(&registry_mutex);
     
     log_message("NAME_SERVER", "INFO", "Lock acquired: %s by %s", lock_key, msg->username);
 }
@@ -567,14 +656,14 @@ void handle_lock_release(Message* msg, Message* response) {
     char lock_key[MAX_FILENAME + 32];
     snprintf(lock_key, sizeof(lock_key), "%s:%d", msg->filename, sentence_index);
     
-    pthread_mutex_lock(&registry_lock);
+    pthread_mutex_lock(&registry_mutex);
     
     SentenceLock* lock = (SentenceLock*)hashmap_get(sentence_locks, lock_key);
     
     if (!lock) {
         response->error_code = ERR_INVALID_PARAMETERS;
         snprintf(response->data, BUFFER_SIZE, "No lock exists");
-        pthread_mutex_unlock(&registry_lock);
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
@@ -582,7 +671,7 @@ void handle_lock_release(Message* msg, Message* response) {
     if (strcmp(lock->locked_by, msg->username) != 0) {
         response->error_code = ERR_UNAUTHORIZED;
         snprintf(response->data, BUFFER_SIZE, "Lock owned by %s", lock->locked_by);
-        pthread_mutex_unlock(&registry_lock);
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
@@ -593,20 +682,20 @@ void handle_lock_release(Message* msg, Message* response) {
     response->error_code = SUCCESS;
     snprintf(response->data, BUFFER_SIZE, "Lock released");
     
-    pthread_mutex_unlock(&registry_lock);
+    pthread_mutex_unlock(&registry_mutex);
     
     log_message("NAME_SERVER", "INFO", "Lock released: %s by %s", lock_key, msg->username);
 }
 
 void handle_exec(Message* msg, Message* response) {
-    pthread_mutex_lock(&registry_lock);
+    pthread_mutex_lock(&registry_mutex);
     
     FileInfo* file_info = (FileInfo*)hashmap_get(file_registry, msg->filename);
     
     if (!file_info) {
         response->error_code = ERR_FILE_NOT_FOUND;
         snprintf(response->data, BUFFER_SIZE, "File not found");
-        pthread_mutex_unlock(&registry_lock);
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
@@ -616,11 +705,11 @@ void handle_exec(Message* msg, Message* response) {
     if (!ss) {
         response->error_code = ERR_INTERNAL;
         snprintf(response->data, BUFFER_SIZE, "Storage server not available");
-        pthread_mutex_unlock(&registry_lock);
+        pthread_mutex_unlock(&registry_mutex);
         return;
     }
     
-    pthread_mutex_unlock(&registry_lock);
+    pthread_mutex_unlock(&registry_mutex);
     
     // Connect to SS to fetch file
     int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
@@ -701,8 +790,16 @@ void handle_exec(Message* msg, Message* response) {
     
     if (exec_status != 0) {
         response->error_code = ERR_EXEC_FAILED;
-        snprintf(response->data, BUFFER_SIZE, "Execution failed (exit code %d):\n%s", 
-                 exec_status, output);
+        int max_output = BUFFER_SIZE - 100; // Leave room for the prefix
+        if (max_output < 0) max_output = 0;
+        strncpy(response->data, "Execution failed (exit code ", BUFFER_SIZE - 1);
+        int pos = strlen(response->data);
+        snprintf(response->data + pos, BUFFER_SIZE - pos - 1, "%d", exec_status);
+        pos = strlen(response->data);
+        strncat(response->data, ");\n", BUFFER_SIZE - pos - 1);
+        pos = strlen(response->data);
+        strncat(response->data, output, BUFFER_SIZE - pos - 1);
+        response->data[BUFFER_SIZE - 1] = '\0'; // Ensure null termination
     } else {
         response->error_code = SUCCESS;
         strncpy(response->data, output, BUFFER_SIZE - 1);
@@ -754,11 +851,35 @@ void handle_view_requests(Message* msg, Message* response) {
     for (int i = 0; i < count; i++) {
         AccessRequest* req = (AccessRequest*)hashmap_get(access_requests, keys[i]);
         if (req && req->pending && strcmp(req->owner, msg->username) == 0) {
-            if (found > 0) strcat(result, "\n");
-            char line[256];
-            snprintf(line, sizeof(line), "%s requested access to %s", 
-                     req->requester, req->filename);
-            strcat(result, line);
+            if (found > 0) {
+                strncat(result, "\n", BUFFER_SIZE - strlen(result) - 1);
+            }
+            
+            char line[512];  // Increased buffer size
+            const char* format = "%s requested access to %s";
+            int required_len = snprintf(NULL, 0, format, req->requester, req->filename);
+            
+            if (required_len < (int)sizeof(line)) {
+                snprintf(line, sizeof(line), format, req->requester, req->filename);
+            } else {
+                // Calculate available space for filename
+                const char* prefix = " requested access to ";
+                int max_available = sizeof(line) - strlen(req->requester) - strlen(prefix) - 4; // 4 for "...\0"
+                if (max_available < 1) max_available = 1;
+                
+                snprintf(line, sizeof(line), "%s%s%.*s...", 
+                        req->requester, prefix, 
+                        max_available, req->filename);
+            }
+            
+            // Safely concatenate to result
+            size_t current_len = strlen(result);
+            size_t line_len = strlen(line);
+            size_t max_copy = BUFFER_SIZE - current_len - 1; // -1 for null terminator
+            if (line_len > max_copy) {
+                line_len = max_copy;
+            }
+            strncat(result, line, max_copy);
             found++;
         }
     }
@@ -898,9 +1019,30 @@ void handle_addaccess(Message* msg, Message* response) {
     // Parse: target_user:permission (R or W) from msg->data
     char target_user[MAX_USERNAME];
     char permission;
-    if (sscanf(msg->data, "%[^:]:%c", target_user, &permission) != 2) {
+    
+    // The format is "username:permission" where permission is R or W
+    char* colon = strchr(msg->data, ':');
+    if (!colon) {
         response->error_code = ERR_INVALID_PARAMETERS;
-        strcpy(response->data, "Invalid parameters");
+        strcpy(response->data, "Invalid format. Expected username:permission");
+        return;
+    }
+    
+    // Copy the target username (everything before the colon)
+    size_t user_len = colon - msg->data;
+    if (user_len >= MAX_USERNAME) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Username too long");
+        return;
+    }
+    strncpy(target_user, msg->data, user_len);
+    target_user[user_len] = '\0';
+    
+    // Get the permission character (should be R or W)
+    permission = colon[1];
+    if (permission != 'R' && permission != 'W') {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Invalid permission. Use R for read or W for write");
         return;
     }
     
@@ -933,7 +1075,7 @@ void handle_addaccess(Message* msg, Message* response) {
     memset(&ss_addr, 0, sizeof(ss_addr));
     ss_addr.sin_family = AF_INET;
     ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
-    ss_addr.sin_port = htons(ss->nm_port);
+    ss_addr.sin_port = htons(ss->client_port);
     
     if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
         response->error_code = ERR_STORAGE_SERVER_DOWN;
@@ -967,6 +1109,81 @@ void handle_addaccess(Message* msg, Message* response) {
         snprintf(response->data, BUFFER_SIZE, "Access granted to %s", target_user);
         log_message("NAME_SERVER", "INFO", "ADDACCESS: %s granted %c permission on %s to %s",
                    msg->username, permission, msg->filename, target_user);
+    } else {
+        response->error_code = ss_response.error_code;
+        strcpy(response->data, ss_response.data);
+    }
+    
+    close(ss_socket);
+}
+
+void handle_remaccess(Message* msg, Message* response) {
+    // Get file info
+    FileInfo* file = (FileInfo*)hashmap_get(file_registry, msg->filename);
+    if (!file) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "File %s not found", msg->filename);
+        return;
+    }
+    
+    // Check ownership
+    if (strcmp(file->owner, msg->username) != 0) {
+        response->error_code = ERR_UNAUTHORIZED;
+        strcpy(response->data, "Only owner can revoke access");
+        return;
+    }
+    
+    // Get target username from message data
+    char target_user[MAX_USERNAME];
+    strncpy(target_user, msg->data, MAX_USERNAME - 1);
+    target_user[MAX_USERNAME - 1] = '\0';
+    
+    // Get SS info
+    StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, file->ss_id);
+    if (!ss || !ss->connected) {
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        strcpy(response->data, "Storage server unavailable");
+        return;
+    }
+    
+    // Forward to storage server
+    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in ss_addr;
+    memset(&ss_addr, 0, sizeof(ss_addr));
+    ss_addr.sin_family = AF_INET;
+    ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
+    ss_addr.sin_port = htons(ss->client_port);
+    
+    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        strcpy(response->data, "Failed to connect to storage server");
+        return;
+    }
+    
+    Message ss_msg;
+    memset(&ss_msg, 0, sizeof(Message));
+    ss_msg.msg_type = MSG_SS_COMMAND;
+    ss_msg.command = CMD_REMACCESS;
+    strncpy(ss_msg.filename, msg->filename, MAX_FILENAME - 1);
+    strncpy(ss_msg.username, msg->username, MAX_USERNAME - 1);
+    strncpy(ss_msg.data, target_user, MAX_USERNAME - 1);
+    
+    send_message(ss_socket, &ss_msg);
+    
+    Message ss_response;
+    if (receive_message(ss_socket, &ss_response) >= 0 && ss_response.error_code == SUCCESS) {
+        // Remove from ACL registry in name server
+        char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
+        snprintf(acl_key, sizeof(acl_key), "%s:%s", msg->filename, target_user);
+        hashmap_remove(acl_registry, acl_key);
+        
+        // Remove ACL entry from file
+        remove_acl_entry(msg->filename, target_user);
+        
+        response->error_code = SUCCESS;
+        snprintf(response->data, BUFFER_SIZE, "Access revoked from %s", target_user);
+        log_message("NAME_SERVER", "INFO", "REMACCESS: %s revoked access on %s from %s",
+                   msg->username, msg->filename, target_user);
     } else {
         response->error_code = ss_response.error_code;
         strcpy(response->data, ss_response.data);
@@ -1038,6 +1255,9 @@ void* handle_client(void* arg) {
                         break;
                     case CMD_ADDACCESS:
                         handle_addaccess(&msg, &response);
+                        break;
+                    case CMD_REMACCESS:
+                        handle_remaccess(&msg, &response);
                         break;
                     default:
                         response.error_code = ERR_INVALID_COMMAND;
