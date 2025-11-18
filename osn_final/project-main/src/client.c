@@ -90,7 +90,22 @@ void cmd_view(char* args) {
     msg.msg_type = MSG_COMMAND;
     msg.command = CMD_VIEW;
     strncpy(msg.username, username, MAX_USERNAME - 1);
-    strncpy(msg.data, args, BUFFER_SIZE - 1);
+    
+    // Parse flags: -a (all files), -l (detailed list), -al or -la (both)
+    int show_all = 0;
+    int show_details = 0;
+    
+    if (args != NULL && strlen(args) > 0) {
+        if (strstr(args, "-a") != NULL) {
+            show_all = 1;
+        }
+        if (strstr(args, "-l") != NULL) {
+            show_details = 1;
+        }
+    }
+    
+    // Pack flags into data field: "flags:a:l" format
+    snprintf(msg.data, BUFFER_SIZE, "flags:%d:%d", show_all, show_details);
     
     send_message(nm_socket, &msg);
     
@@ -110,18 +125,56 @@ void cmd_view(char* args) {
         return;
     }
     
-    printf("Files:\n");
-    char* token = strtok(response.data, "|");
-    while (token != NULL) {
-        if (strlen(token) > 0) {
-            printf("--> %s\n", token);
-            
-            // Skip owner, word_count, char_count if present
-            token = strtok(NULL, "|");  // owner
-            token = strtok(NULL, "|");  // word_count
-            token = strtok(NULL, "|");  // char_count
+    // Check if detailed format based on response format
+    int is_detailed = (strstr(response.data, "DETAILED:") != NULL);
+    
+    if (is_detailed) {
+        // Detailed format: DETAILED:filename|owner|words|chars|accessed|accessed_by|...
+        char* data_start = response.data + 9;  // Skip "DETAILED:"
+        printf("Files (detailed):\n");
+        printf("%-30s %-15s %-10s %-10s %-20s %-15s\n", 
+               "Filename", "Owner", "Words", "Chars", "Last Accessed", "Accessed By");
+        printf("--------------------------------------------------------------------------------------------------------------------------\n");
+        
+        char* token = strtok(data_start, "|");
+        while (token != NULL) {
+            if (strlen(token) > 0) {
+                char filename[MAX_FILENAME];
+                char owner[MAX_USERNAME];
+                int word_count, char_count;
+                time_t accessed;
+                char accessed_by[MAX_USERNAME];
+                
+                strncpy(filename, token, MAX_FILENAME - 1);
+                token = strtok(NULL, "|");  // owner
+                if (token) strncpy(owner, token, MAX_USERNAME - 1);
+                token = strtok(NULL, "|");  // word_count
+                if (token) word_count = atoi(token);
+                token = strtok(NULL, "|");  // char_count
+                if (token) char_count = atoi(token);
+                token = strtok(NULL, "|");  // accessed
+                if (token) accessed = atol(token);
+                token = strtok(NULL, "|");  // accessed_by
+                if (token) strncpy(accessed_by, token, MAX_USERNAME - 1);
+                
+                char time_str[20];
+                strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", localtime(&accessed));
+                
+                printf("%-30s %-15s %-10d %-10d %-20s %-15s\n",
+                       filename, owner, word_count, char_count, time_str, accessed_by);
+            }
+            token = strtok(NULL, "|");
         }
-        token = strtok(NULL, "|");
+    } else {
+        // Simple format: filename|filename|filename|...
+        printf("Files:\n");
+        char* token = strtok(response.data, "|");
+        while (token != NULL) {
+            if (strlen(token) > 0) {
+                printf("--> %s\n", token);
+            }
+            token = strtok(NULL, "|");
+        }
     }
     printf("\n");
 }
@@ -1380,7 +1433,7 @@ void cmd_denyrequest(char* filename, char* requester) {
 
 void show_help() {
     printf("\nAvailable Commands:\n");
-    printf("  VIEW                          List files\n");
+    printf("  VIEW [-a] [-l]                List files (-a: all, -l: details)\n");
     printf("  READ <filename>               Read file contents\n");
     printf("  CREATE <filename>             Create a new file\n");
     printf("  WRITE <filename> <sent#>      Write to file (enter edit mode)\n");

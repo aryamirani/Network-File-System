@@ -165,22 +165,61 @@ void handle_view(Message* msg, Message* response) {
     int count = 0;
     hashmap_get_keys(file_registry, keys, &count);
     
+    // Parse flags from msg->data (format: "flags:show_all:show_details")
+    int show_all = 0;
+    int show_details = 0;
+    
+    if (strncmp(msg->data, "flags:", 6) == 0) {
+        sscanf(msg->data + 6, "%d:%d", &show_all, &show_details);
+    }
+    
     // Build file list
     response->data[0] = '\0';
     int pos = 0;
+    int files_shown = 0;
     
-    for (int i = 0; i < count && pos < BUFFER_SIZE - MAX_FILENAME - 10; i++) {
+    // Add format marker for detailed view
+    if (show_details) {
+        pos += snprintf(response->data + pos, BUFFER_SIZE - pos, "DETAILED:");
+    }
+    
+    for (int i = 0; i < count && pos < BUFFER_SIZE - 512; i++) {
         FileInfo* info = (FileInfo*)hashmap_get(file_registry, keys[i]);
-        if (info) {
-            pos += snprintf(response->data + pos, BUFFER_SIZE - pos,
-                          "%s|%s|%d|%d|",
-                          info->filename, info->owner, info->word_count, info->char_count);
+        if (!info) continue;
+        
+        // Access control: show file if -a flag OR user is owner OR user has access
+        int has_access = 0;
+        if (show_all) {
+            has_access = 1;  // Show all files
+        } else {
+            // Check if user is owner
+            if (strcmp(info->owner, msg->username) == 0) {
+                has_access = 1;
+            }
+            // Note: In a complete implementation, we would also check ACL here
+            // For now, we'll show files owned by the user or all files with -a
         }
+        
+        if (!has_access) continue;
+        
+        // Format output based on flags
+        if (show_details) {
+            // Detailed format: filename|owner|words|chars|accessed|accessed_by|
+            pos += snprintf(response->data + pos, BUFFER_SIZE - pos,
+                          "%s|%s|%d|%d|%ld|%s|",
+                          info->filename, info->owner, info->word_count, info->char_count,
+                          info->accessed, info->last_accessed_by);
+        } else {
+            // Simple format: filename|
+            pos += snprintf(response->data + pos, BUFFER_SIZE - pos,
+                          "%s|", info->filename);
+        }
+        files_shown++;
     }
     
     response->error_code = SUCCESS;
-    log_message("NAME_SERVER", "INFO", "VIEW command: %d files listed for %s",
-               count, msg->username);
+    log_message("NAME_SERVER", "INFO", "VIEW command: %d files listed for %s (all=%d, details=%d)",
+               files_shown, msg->username, show_all, show_details);
 }
 
 void handle_create(Message* msg, Message* response) {

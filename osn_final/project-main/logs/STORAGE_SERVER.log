@@ -27,3 +27,43 @@
 [2025-11-04 15:56:18] [INFO] Client connected from 127.0.0.1:36114
 [2025-11-04 15:57:42] [INFO] Received signal 2, shutting down...
 [2025-11-04 15:57:42] [INFO] Storage Server shutdown complete
+[2025-11-18 15:12:48] [INFO] Storage Server SS1 starting
+[2025-11-18 15:12:48] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:12:48] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:17:48] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:17:48] [INFO] Storage Server shutdown complete
+[2025-11-18 15:18:00] [INFO] Storage Server SS1 starting
+[2025-11-18 15:18:00] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:18:00] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:18:33] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:18:33] [INFO] Storage Server shutdown complete
+[2025-11-18 15:19:49] [INFO] Storage Server SS1 starting
+[2025-11-18 15:19:49] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:19:49] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:22:01] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:22:01] [INFO] Storage Server shutdown complete
+[2025-11-18 15:22:10] [INFO] Storage Server SS1 starting
+[2025-11-18 15:22:10] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:22:10] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:23:28] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:23:28] [INFO] Storage Server shutdown complete
+[2025-11-18 15:23:29] [INFO] Storage Server SS1 starting
+[2025-11-18 15:23:29] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:23:29] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:24:34] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:24:34] [INFO] Storage Server shutdown complete
+[2025-11-18 15:24:35] [INFO] Storage Server SS1 starting
+[2025-11-18 15:24:35] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:24:35] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:27:31] [INFO] Received signal 2, shutting down...
+[2025-11-18 15:27:31] [INFO] Storage Server shutdown complete
+[2025-11-18 15:27:43] [INFO] Storage Server SS1 starting
+[2025-11-18 15:27:43] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-18 15:27:43] [INFO] Storage Server listening on port 7000
+[2025-11-18 15:28:26] [INFO] Client connected from 127.0.0.1:38846
+[2025-11-18 15:28:26] [INFO] File created: onlyforpranshul.txt by pranshul
+[2025-11-18 15:28:50] [INFO] Client connected from 127.0.0.1:52778
+[2025-11-18 15:28:50] [INFO] File created: onlyforarya.txt by arya
+[2025-11-18 15:30:29] [INFO] Client connected from 127.0.0.1:43022
+[2025-11-18 15:31:11] [INFO] Client connected from 127.0.0.1:50414
+[2025-11-18 15:31:11] [INFO] File created: onlyforarya2.txt by arya
