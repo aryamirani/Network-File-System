@@ -2,3 +2,7 @@
 [2025-11-18 17:14:52] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
 [2025-11-18 17:15:02] [INFO] New client connected from 127.0.0.1:36594
 [2025-11-18 17:15:02] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-18 17:15:12] [INFO] New client connected from 127.0.0.1:49246
+[2025-11-18 17:15:12] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-18 17:15:22] [INFO] New client connected from 127.0.0.1:46516
+[2025-11-18 17:15:22] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
