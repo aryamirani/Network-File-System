@@ -96,6 +96,9 @@
 
 // Data structures
 typedef struct {
+    int is_directory;     // 1 if directory, 0 if file
+    char path[MAX_PATH];  // Full path including folders
+    // ... existing fields ...
     char filename[MAX_FILENAME];
     char owner[MAX_USERNAME];
     char ss_id[64];

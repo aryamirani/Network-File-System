@@ -813,206 +813,344 @@ void handle_exec(Message* msg, Message* response) {
 HashMap* access_requests;  // "filename:username" -> AccessRequest*
 
 void handle_request_access(Message* msg, Message* response) {
-    // Parse: filename
-    FileInfo* file = (FileInfo*)hashmap_get(file_registry, msg->filename);
-    if (!file) {
-        response->error_code = ERR_FILE_NOT_FOUND;
-        strcpy(response->data, "File not found");
+    if (!msg || !response) {
         return;
     }
+
+    // Parse: filename [message]
+    char filename[MAX_FILENAME] = {0};
+    char message[BUFFER_SIZE] = {0};
     
-    char request_key[MAX_FILENAME + MAX_USERNAME + 2];
-    snprintf(request_key, sizeof(request_key), "%s:%s", msg->filename, msg->username);
+    // Extract filename and optional message
+    char* space = strchr(msg->data, ' ');
+    if (space) {
+        // If there's a message, split filename and message
+        size_t filename_len = space - msg->data;
+        if (filename_len >= MAX_FILENAME) {
+            response->error_code = ERR_INVALID_PARAMETERS;
+            strcpy(response->data, "Filename too long");
+            return;
+        }
+        strncpy(filename, msg->data, filename_len);
+        filename[filename_len] = '\0';
+        
+        // Copy the rest as message (skip the space)
+        strncpy(message, space + 1, BUFFER_SIZE - 1);
+        message[BUFFER_SIZE - 1] = '\0';
+    } else {
+        // No message provided
+        if (strlen(msg->data) >= MAX_FILENAME) {
+            response->error_code = ERR_INVALID_PARAMETERS;
+            strcpy(response->data, "Filename too long");
+            return;
+        }
+        strncpy(filename, msg->data, MAX_FILENAME - 1);
+        filename[MAX_FILENAME - 1] = '\0';
+    }
+    // Check if file exists
+    FileInfo* file = (FileInfo*)hashmap_get(file_registry, filename);
+    if (!file) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "File not found: %s", filename);
+        return;
+    }
+
+    // Check if user already has access
+    char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
+    snprintf(acl_key, sizeof(acl_key), "%s:%s", filename, msg->username);
     
+    if (hashmap_contains(acl_registry, acl_key)) {
+        response->error_code = ERR_FILE_EXISTS;
+        strcpy(response->data, "You already have access to this file");
+        return;
+    }
+
+    // Check if request already exists
+    if (hashmap_contains(access_requests, acl_key)) {
+        response->error_code = ERR_FILE_EXISTS;
+        strcpy(response->data, "You already have a pending request for this file");
+        return;
+    }
+
+    // Create new access request
     AccessRequest* req = (AccessRequest*)malloc(sizeof(AccessRequest));
-    strncpy(req->filename, msg->filename, MAX_FILENAME - 1);
+    if (!req) {
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Memory allocation failed");
+        return;
+    }
+
+    // Initialize the request
+    strncpy(req->filename, filename, MAX_FILENAME - 1);
+    req->filename[MAX_FILENAME - 1] = '\0';
     strncpy(req->requester, msg->username, MAX_USERNAME - 1);
+    req->requester[MAX_USERNAME - 1] = '\0';
     strncpy(req->owner, file->owner, MAX_USERNAME - 1);
+    req->owner[MAX_USERNAME - 1] = '\0';
     req->request_time = time(NULL);
-    req->pending = 1;
-    
-    hashmap_put(access_requests, request_key, req);
-    
+    req->pending = 1; // Mark as pending
+
+    // Add to requests
+    char* req_key = strdup(acl_key);
+    if (!req_key) {
+        free(req);
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Memory allocation failed");
+        return;
+    }
+
+    // hashmap_put doesn't return a value, so we'll just check if the key was added
+    hashmap_put(access_requests, req_key, req);
+    // Verify the key was added
+    if (!hashmap_contains(access_requests, req_key)) {
+        free(req_key);
+        free(req);
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Failed to process access request");
+        return;
+    }
+
     response->error_code = SUCCESS;
-    snprintf(response->data, BUFFER_SIZE, "Access request sent to %s", file->owner);
-    log_message("NAME_SERVER", "INFO", "AccessRequest: %s by %s for %s", 
-                msg->filename, msg->username, file->owner);
+    snprintf(response->data, BUFFER_SIZE, 
+             "Access request for '%s' has been sent to the owner (%s)", 
+             filename, file->owner);
+
+    log_message("NAME_SERVER", "INFO", "AccessRequest: %s requested by %s (Message: %s)", 
+               filename, msg->username, message[0] ? message : "No message");
 }
 
 void handle_view_requests(Message* msg, Message* response) {
-    // View pending access requests for the current user (owner)
-    char keys[1000][MAX_FILENAME];
+    if (!msg || !response) {
+        return;
+    }
+
+    char keys[100][MAX_FILENAME];  // Changed to match hashmap_get_keys signature
     int count = 0;
+    
+    // Lock to prevent concurrent modifications
+    pthread_mutex_lock(&registry_mutex);
+    
+    // Get all request keys
     hashmap_get_keys(access_requests, keys, &count);
     
     char result[BUFFER_SIZE] = "";
     int found = 0;
     
+    // Iterate through all requests
     for (int i = 0; i < count; i++) {
         AccessRequest* req = (AccessRequest*)hashmap_get(access_requests, keys[i]);
-        if (req && req->pending && strcmp(req->owner, msg->username) == 0) {
-            if (found > 0) {
-                strncat(result, "\n", BUFFER_SIZE - strlen(result) - 1);
-            }
+        if (!req || !req->pending) continue; // Skip non-pending requests
+        
+        // Only show requests where current user is the owner
+        if (strcmp(req->owner, msg->username) == 0) {
+            char time_str[64];
+            struct tm* tm_info = localtime(&req->request_time);
+            strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", tm_info);
             
-            char line[512];  // Increased buffer size
-            const char* format = "%s requested access to %s";
-            int required_len = snprintf(NULL, 0, format, req->requester, req->filename);
+            char req_info[512];
+            snprintf(req_info, sizeof(req_info),
+                    "\n[%s] %s requests access to '%s'\n"
+                    "   Time: %s\n"
+                    "   Command to approve: APPROVEREQUEST %s|%s\n"
+                    "   Command to deny: DENYREQUEST %s|%s\n",
+                    req->requester, req->requester, req->filename,
+                    time_str,
+                    req->filename, req->requester,
+                    req->filename, req->requester);
             
-            if (required_len < (int)sizeof(line)) {
-                snprintf(line, sizeof(line), format, req->requester, req->filename);
+            // Check if we have enough space
+            if (strlen(result) + strlen(req_info) < BUFFER_SIZE - 1) {
+                strcat(result, req_info);
+                found++;
             } else {
-                // Calculate available space for filename
-                const char* prefix = " requested access to ";
-                int max_available = sizeof(line) - strlen(req->requester) - strlen(prefix) - 4; // 4 for "...\0"
-                if (max_available < 1) max_available = 1;
-                
-                snprintf(line, sizeof(line), "%s%s%.*s...", 
-                        req->requester, prefix, 
-                        max_available, req->filename);
+                // Buffer full, truncate with a message
+                strcat(result, "\n... (more requests not shown)");
+                break;
             }
-            
-            // Safely concatenate to result
-            size_t current_len = strlen(result);
-            size_t line_len = strlen(line);
-            size_t max_copy = BUFFER_SIZE - current_len - 1; // -1 for null terminator
-            if (line_len > max_copy) {
-                line_len = max_copy;
-            }
-            strncat(result, line, max_copy);
-            found++;
         }
     }
     
-    response->error_code = SUCCESS;
+    pthread_mutex_unlock(&registry_mutex);
+    
     if (found == 0) {
-        strcpy(response->data, "No pending access requests");
+        strcpy(response->data, "No pending access requests found.");
     } else {
-        strncpy(response->data, result, BUFFER_SIZE - 1);
+        char header[128];
+        snprintf(header, sizeof(header), "=== Pending Access Requests (%d) ===", found);
+        strcpy(response->data, header);
+        strncat(response->data, result, BUFFER_SIZE - strlen(header) - 1);
     }
-    log_message("NAME_SERVER", "INFO", "ViewRequests: %s (%d found)", msg->username, found);
+    
+    response->error_code = SUCCESS;
+    log_message("NAME_SERVER", "INFO", "ViewRequests: %d requests shown to %s", 
+               found, msg->username);
 }
 
 void handle_approve_request(Message* msg, Message* response) {
-    // Parse: filename|requester
-    char filename[MAX_FILENAME], requester[MAX_USERNAME];
-    if (sscanf(msg->data, "%[^|]|%s", filename, requester) != 2) {
+    if (!msg || !response) {
+        return;
+    }
+
+    // Parse: filename|requester [permissions]
+    char filename[MAX_FILENAME] = {0};
+    char requester[MAX_USERNAME] = {0};
+    char perm_str[8] = "r";  // Default to read-only
+    
+    if (sscanf(msg->data, "%[^|]|%s %s", filename, requester, perm_str) < 2) {
         response->error_code = ERR_INVALID_PARAMETERS;
-        strcpy(response->data, "Invalid parameters");
+        strcpy(response->data, "Usage: APPROVEREQUEST <filename> <username> [r|rw]");
         return;
     }
     
+    // Determine permissions
+    int permissions = PERM_READ;
+    if (strcmp(perm_str, "rw") == 0) {
+        permissions |= PERM_WRITE;
+    }
+    
+    pthread_mutex_lock(&registry_mutex);
+    
+    // Check if request exists
     char request_key[MAX_FILENAME + MAX_USERNAME + 2];
     snprintf(request_key, sizeof(request_key), "%s:%s", filename, requester);
     
     AccessRequest* req = (AccessRequest*)hashmap_get(access_requests, request_key);
     if (!req || !req->pending) {
-        response->error_code = ERR_FILE_NOT_FOUND;
-        strcpy(response->data, "Request not found");
+        pthread_mutex_unlock(&registry_mutex);
+        response->error_code = ERR_USER_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "No pending request found for %s on %s", 
+                requester, filename);
         return;
     }
     
     // Check ownership
     FileInfo* file = (FileInfo*)hashmap_get(file_registry, filename);
     if (!file || strcmp(file->owner, msg->username) != 0) {
+        pthread_mutex_unlock(&registry_mutex);
         response->error_code = ERR_UNAUTHORIZED;
-        strcpy(response->data, "Not file owner");
+        strcpy(response->data, "Only the file owner can approve access requests");
         return;
     }
     
-    // Grant read access by forwarding to storage server
-    FileInfo* cached_info = (FileInfo*)lru_get(file_cache, filename);
-    if (!cached_info) {
-        cached_info = file;
-    }
+    // Add access permission
+    char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
+    snprintf(acl_key, sizeof(acl_key), "%s:%s", filename, requester);
     
-    StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, cached_info->ss_id);
-    if (!ss || !ss->connected) {
-        response->error_code = ERR_STORAGE_SERVER_DOWN;
-        strcpy(response->data, "Storage server unavailable");
-        return;
-    }
-    
-    // Connect to SS and grant access
-    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in ss_addr;
-    memset(&ss_addr, 0, sizeof(ss_addr));
-    ss_addr.sin_family = AF_INET;
-    ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
-    ss_addr.sin_port = htons(ss->nm_port);
-    
-    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) >= 0) {
-        Message ss_msg;
-        memset(&ss_msg, 0, sizeof(Message));
-        ss_msg.msg_type = MSG_SS_COMMAND;
-        ss_msg.command = CMD_ADDACCESS;
-        strncpy(ss_msg.filename, filename, MAX_FILENAME - 1);
-        strncpy(ss_msg.username, msg->username, MAX_USERNAME - 1);
-        snprintf(ss_msg.data, BUFFER_SIZE, "-R|%s", requester);
-        
-        send_message(ss_socket, &ss_msg);
-        
-        Message ss_response;
-        if (receive_message(ss_socket, &ss_response) >= 0) {
-            req->pending = 0;
-            response->error_code = SUCCESS;
-            snprintf(response->data, BUFFER_SIZE, "Access granted to %s", requester);
-            
-            // Update ACL registry
-            char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
-            snprintf(acl_key, sizeof(acl_key), "%s:%s", filename, requester);
-            int* perm = malloc(sizeof(int));
-            *perm = PERM_READ;  // Access request grants read permission
-            hashmap_put(acl_registry, acl_key, perm);
-            
-            // Persist ACL entry
-            save_acl_entry(filename, requester, *perm);
-            
-            log_message("NAME_SERVER", "INFO", "AccessApproved: %s for %s by %s", 
-                        filename, requester, msg->username);
-        } else {
-            response->error_code = ERR_INTERNAL;
-            strcpy(response->data, "Failed to grant access");
-        }
-        close(ss_socket);
+    // Check if ACL entry already exists
+    if (hashmap_contains(acl_registry, acl_key)) {
+        // Update existing entry
+        ACLEntry* existing = (ACLEntry*)hashmap_get(acl_registry, acl_key);
+        existing->permission = permissions;
     } else {
-        response->error_code = ERR_STORAGE_SERVER_DOWN;
-        strcpy(response->data, "Cannot connect to storage server");
+        // Create new ACL entry
+        ACLEntry* acl = (ACLEntry*)malloc(sizeof(ACLEntry));
+        if (!acl) {
+            pthread_mutex_unlock(&registry_mutex);
+            response->error_code = ERR_INTERNAL;
+            strcpy(response->data, "Memory allocation failed");
+            return;
+        }
+        
+        strncpy(acl->username, requester, MAX_USERNAME - 1);
+        acl->username[MAX_USERNAME - 1] = '\0';
+        acl->permission = permissions;
+        
+        char* key = strdup(acl_key);
+        if (!key) {
+            free(acl);
+            pthread_mutex_unlock(&registry_mutex);
+            response->error_code = ERR_INTERNAL;
+            strcpy(response->data, "Memory allocation failed");
+            return;
+        }
+        
+        // hashmap_put doesn't return a value, so we'll just verify the key was added
+        hashmap_put(acl_registry, key, acl);
+        if (!hashmap_contains(acl_registry, key)) {
+            free(key);
+            free(acl);
+            pthread_mutex_unlock(&registry_mutex);
+            response->error_code = ERR_INTERNAL;
+            strcpy(response->data, "Failed to add access control entry");
+            return;
+        }
     }
+    
+    req->pending = 0; // Mark as processed
+    
+    // Save ACL to persistent storage
+    save_acl_entry(filename, requester, permissions);
+    
+    pthread_mutex_unlock(&registry_mutex);
+    
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, 
+             "Granted %s %s access to %s", 
+             requester, 
+             (permissions & PERM_WRITE) ? "read/write" : "read-only",
+             filename);
+             
+    log_message("NAME_SERVER", "INFO", "AccessApproved: %s granted %s access to %s by %s",
+               requester, 
+               (permissions & PERM_WRITE) ? "read/write" : "read-only",
+               filename, 
+               msg->username);
 }
 
 void handle_deny_request(Message* msg, Message* response) {
+    if (!msg || !response) {
+        return;
+    }
+
     // Parse: filename|requester
-    char filename[MAX_FILENAME], requester[MAX_USERNAME];
+    char filename[MAX_FILENAME] = {0};
+    char requester[MAX_USERNAME] = {0};
+    
     if (sscanf(msg->data, "%[^|]|%s", filename, requester) != 2) {
         response->error_code = ERR_INVALID_PARAMETERS;
-        strcpy(response->data, "Invalid parameters");
+        strcpy(response->data, "Usage: DENYREQUEST <filename> <username>");
         return;
     }
     
+    pthread_mutex_lock(&registry_mutex);
+    
+    // Check if request exists
     char request_key[MAX_FILENAME + MAX_USERNAME + 2];
     snprintf(request_key, sizeof(request_key), "%s:%s", filename, requester);
     
     AccessRequest* req = (AccessRequest*)hashmap_get(access_requests, request_key);
     if (!req || !req->pending) {
-        response->error_code = ERR_FILE_NOT_FOUND;
-        strcpy(response->data, "Request not found");
+        pthread_mutex_unlock(&registry_mutex);
+        response->error_code = ERR_USER_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "No pending request found for %s on %s", 
+                requester, filename);
         return;
     }
     
     // Check ownership
     FileInfo* file = (FileInfo*)hashmap_get(file_registry, filename);
     if (!file || strcmp(file->owner, msg->username) != 0) {
+        pthread_mutex_unlock(&registry_mutex);
         response->error_code = ERR_UNAUTHORIZED;
-        strcpy(response->data, "Not file owner");
+        strcpy(response->data, "Only the file owner can deny access requests");
         return;
     }
     
-    req->pending = 0;
+    // Mark request as processed
+    req->pending = 0; // Mark as processed
+    
+    // Optionally, we could remove the request from the hashmap here
+    // But keeping it allows us to track denied requests
+    
+    pthread_mutex_unlock(&registry_mutex);
+    
     response->error_code = SUCCESS;
-    snprintf(response->data, BUFFER_SIZE, "Access denied to %s", requester);
-    log_message("NAME_SERVER", "INFO", "AccessDenied: %s for %s by %s", 
-                filename, requester, msg->username);
+    snprintf(response->data, BUFFER_SIZE, 
+             "Denied access to %s for %s", 
+             filename, requester);
+             
+    log_message("NAME_SERVER", "INFO", "AccessDenied: %s denied access to %s by %s",
+               requester, filename, msg->username);
 }
 
 void handle_addaccess(Message* msg, Message* response) {

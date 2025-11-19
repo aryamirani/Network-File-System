@@ -354,7 +354,22 @@ void handle_create_file(Message* msg, Message* response) {
     pthread_mutex_lock(&file_mutex);
     
     char filepath[MAX_PATH];
-    snprintf(filepath, MAX_PATH, "data/files/%s", msg->filename);
+    snprintf(filepath, sizeof(filepath), "data/files/%s", msg->filename);
+    
+    // Create parent directories if they don't exist
+    char* last_slash = strrchr(filepath, '/');
+    if (last_slash) {
+        *last_slash = '\0'; // Temporarily truncate at last slash
+        if (access(filepath, F_OK) != 0) {
+            if (mkdir(filepath, 0755) != 0 && errno != EEXIST) {
+                response->error_code = ERR_INTERNAL;
+                snprintf(response->data, BUFFER_SIZE, "Failed to create directory: %s", strerror(errno));
+                pthread_mutex_unlock(&file_mutex);
+                return;
+            }
+        }
+        *last_slash = '/'; // Restore the path
+    }
     
     // Check if file exists
     if (access(filepath, F_OK) == 0) {
@@ -1174,97 +1189,517 @@ void handle_copy(Message* msg, Message* response) {
     pthread_mutex_unlock(&file_mutex);
 }
 
-// BONUS: Create folder
+// Create folder with support for nested directories
 void handle_create_folder(Message* msg, Message* response) {
     pthread_mutex_lock(&file_mutex);
     
     char folderpath[MAX_PATH];
-    snprintf(folderpath, MAX_PATH, "data/files/%s", msg->filename);
+    snprintf(folderpath, sizeof(folderpath), "data/files/%s", msg->filename);
     
-    if (mkdir(folderpath, 0755) == 0) {
-        response->error_code = SUCCESS;
-        snprintf(response->data, BUFFER_SIZE, "Folder created: %s", msg->filename);
-        log_message("STORAGE_SERVER", "INFO", "Folder created: %s by %s", 
-                    msg->filename, msg->username);
-    } else {
-        response->error_code = ERR_INTERNAL;
-        snprintf(response->data, BUFFER_SIZE, "Failed to create folder: %s", strerror(errno));
-    }
-    
-    pthread_mutex_unlock(&file_mutex);
-}
-
-// BONUS: Move file to folder
-void handle_move_file(Message* msg, Message* response) {
-    pthread_mutex_lock(&file_mutex);
-    
-    // Parse: filename|foldername
-    char filename[MAX_FILENAME], foldername[MAX_FILENAME];
-    if (sscanf(msg->data, "%[^|]|%s", filename, foldername) != 2) {
+    // Validate folder name (prevent directory traversal)
+    if (strstr(msg->filename, "..") != NULL || strstr(msg->filename, "//") != NULL) {
         response->error_code = ERR_INVALID_PARAMETERS;
-        strcpy(response->data, "Invalid parameters");
+        strcpy(response->data, "Invalid folder name");
         pthread_mutex_unlock(&file_mutex);
         return;
     }
     
-    char oldpath[MAX_PATH], newpath[MAX_PATH];
-    snprintf(oldpath, MAX_PATH, "data/files/%s", filename);
-    snprintf(newpath, MAX_PATH, "data/files/%s/%s", foldername, filename);
+    // Create all directories in the path
+    char* path = strdup(folderpath);
+    char* p = path;
     
-    if (rename(oldpath, newpath) == 0) {
-        // Also move metadata and undo files
-        char old_meta[MAX_PATH], new_meta[MAX_PATH];
-        char old_undo[MAX_PATH], new_undo[MAX_PATH];
-        snprintf(old_meta, MAX_PATH, "data/metadata/%s.meta", filename);
-        snprintf(new_meta, MAX_PATH, "data/metadata/%s/%s.meta", foldername, filename);
-        snprintf(old_undo, MAX_PATH, "data/undo/%s.undo", filename);
-        snprintf(new_undo, MAX_PATH, "data/undo/%s/%s.undo", foldername, filename);
+    // Skip leading slashes
+    while (*p == '/') p++;
+    
+    // Process each directory in the path
+    while (*p) {
+        // Find next slash
+        char* next_slash = strchr(p, '/');
+        if (next_slash) *next_slash = '\0';
         
-        rename(old_meta, new_meta);
-        rename(old_undo, new_undo);
+        // Check if current path component exists
+        struct stat st;
+        if (stat(path, &st) != 0) {
+            // Create directory if it doesn't exist
+            if (mkdir(path, 0755) != 0 && errno != EEXIST) {
+                free(path);
+                response->error_code = ERR_INTERNAL;
+                snprintf(response->data, BUFFER_SIZE, "Failed to create directory: %s", strerror(errno));
+                pthread_mutex_unlock(&file_mutex);
+                return;
+            }
+        } else if (!S_ISDIR(st.st_mode)) {
+            // Path exists but is not a directory
+            free(path);
+            response->error_code = ERR_INVALID_PARAMETERS;
+            snprintf(response->data, BUFFER_SIZE, "Path component '%s' exists but is not a directory", p);
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
         
-        response->error_code = SUCCESS;
-        snprintf(response->data, BUFFER_SIZE, "File moved to folder: %s", foldername);
-        log_message("STORAGE_SERVER", "INFO", "File moved: %s to %s by %s", 
-                    filename, foldername, msg->username);
-    } else {
-        response->error_code = ERR_INTERNAL;
-        snprintf(response->data, BUFFER_SIZE, "Failed to move file: %s", strerror(errno));
+        if (!next_slash) break;
+        
+        // Restore slash and move to next component
+        *next_slash = '/';
+        p = next_slash + 1;
     }
     
+    free(path);
+    
+    // Create folder metadata
+    FileInfo info;
+    memset(&info, 0, sizeof(FileInfo));
+    strncpy(info.filename, msg->filename, MAX_FILENAME - 1);
+    strncpy(info.owner, msg->username, MAX_USERNAME - 1);
+    info.created = time(NULL);
+    info.modified = info.created;
+    info.accessed = info.created;
+    strncpy(info.last_accessed_by, msg->username, MAX_USERNAME - 1);
+    info.word_count = 0;
+    info.char_count = 0;
+    info.is_directory = 1;
+    strncpy(info.path, msg->filename, MAX_PATH - 1);
+    
+    // Save metadata
+    ACLEntry acl[MAX_ACL_ENTRIES];
+    int acl_count = 0;
+    
+    if (save_metadata(msg->filename, &info, acl, acl_count) != 0) {
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Failed to save folder metadata");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, "Folder '%s' created successfully", msg->filename);
+    log_message("STORAGE_SERVER", "INFO", "Folder created: %s by %s", 
+                msg->filename, msg->username);
+                
     pthread_mutex_unlock(&file_mutex);
 }
 
-// BONUS: View folder contents
+// Move file or directory to a new location
+void handle_move_file(Message* msg, Message* response) {
+    pthread_mutex_lock(&file_mutex);
+    
+    char source_path[MAX_PATH], dest_path[MAX_PATH];
+    
+    // Parse: source_path|destination_path
+    char* source = strtok(msg->data, "|");
+    char* dest = strtok(NULL, "|");
+    
+    if (!source || !dest) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Invalid parameters. Usage: MOVE <source> <destination>");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Validate paths (prevent directory traversal)
+    if (strstr(source, "..") != NULL || strstr(dest, "..") != NULL ||
+        strstr(source, "//") != NULL || strstr(dest, "//") != NULL) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Invalid path");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Build full paths
+    snprintf(source_path, sizeof(source_path), "data/files/%s", source);
+    snprintf(dest_path, sizeof(dest_path), "data/files/%s", dest);
+    
+    // Check if source exists
+    struct stat st;
+    if (stat(source_path, &st) != 0) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "Source '%s' not found", source);
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // If destination is a directory, append the source filename
+    if (stat(dest_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        const char* filename = strrchr(source, '/');
+        if (filename) {
+            filename++; // Skip the '/'
+        } else {
+            filename = source;
+        }
+        snprintf(dest_path, sizeof(dest_path), "data/files/%s/%s", dest, filename);
+    }
+    
+    // Create destination directory if it doesn't exist
+    char dest_dir[MAX_PATH];
+    strncpy(dest_dir, dest_path, strrchr(dest_path, '/') - dest_path);
+    dest_dir[strrchr(dest_path, '/') - dest_path] = '\0';
+    
+    struct stat st_dir;
+    if (stat(dest_dir, &st_dir) != 0) {
+        // Create all directories in the path
+        char* path = strdup(dest_dir);
+        char* p = path;
+        
+        // Skip leading slashes
+        while (*p == '/') p++;
+        
+        // Process each directory in the path
+        while (*p) {
+            // Find next slash
+            char* next_slash = strchr(p, '/');
+            if (next_slash) *next_slash = '\0';
+            
+            // Create directory if it doesn't exist
+            if (mkdir(path, 0755) != 0 && errno != EEXIST) {
+                free(path);
+                response->error_code = ERR_INTERNAL;
+                snprintf(response->data, BUFFER_SIZE, "Failed to create directory: %s", strerror(errno));
+                pthread_mutex_unlock(&file_mutex);
+                return;
+            }
+            
+            if (!next_slash) break;
+            
+            // Restore slash and move to next component
+            *next_slash = '/';
+            p = next_slash + 1;
+        }
+        
+        free(path);
+    }
+    
+    // Move the file or directory
+    if (rename(source_path, dest_path) != 0) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to move: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Update metadata path if it's a file
+    if (!S_ISDIR(st.st_mode)) {
+        char source_meta[MAX_PATH], dest_meta[MAX_PATH];
+        snprintf(source_meta, sizeof(source_meta), "data/metadata/%s.meta", source);
+        
+        // Construct destination metadata path
+        const char* dest_filename = strrchr(dest_path, '/');
+        if (dest_filename) dest_filename++;
+        else dest_filename = dest_path;
+        
+        // If destination is a directory, use the source filename
+        if (strcmp(dest, dest_dir) != 0) {
+            const char* src_filename = strrchr(source, '/');
+            if (src_filename) src_filename++;
+            else src_filename = source;
+            
+            snprintf(dest_meta, sizeof(dest_meta), "data/metadata/%s/%s.meta", dest, src_filename);
+        } else {
+            snprintf(dest_meta, sizeof(dest_meta), "data/metadata/%s/%s.meta", dest, 
+                    strrchr(source, '/') ? strrchr(source, '/') + 1 : source);
+        }
+        
+        // Create destination metadata directory if it doesn't exist
+        char meta_dir[MAX_PATH];
+        strncpy(meta_dir, dest_meta, strrchr(dest_meta, '/') - dest_meta);
+        meta_dir[strrchr(dest_meta, '/') - dest_meta] = '\0';
+        
+        if (stat(meta_dir, &st_dir) != 0) {
+            // Create all directories in the path
+            char* path = strdup(meta_dir);
+            char* p = path;
+            
+            // Skip leading slashes
+            while (*p == '/') p++;
+            
+            // Process each directory in the path
+            while (*p) {
+                // Find next slash
+                char* next_slash = strchr(p, '/');
+                if (next_slash) *next_slash = '\0';
+                
+                // Create directory if it doesn't exist
+                if (mkdir(path, 0755) != 0 && errno != EEXIST) {
+                    free(path);
+                    response->error_code = ERR_INTERNAL;
+                    snprintf(response->data, BUFFER_SIZE, "Failed to create metadata directory: %s", strerror(errno));
+                    pthread_mutex_unlock(&file_mutex);
+                    return;
+                }
+                
+                if (!next_slash) break;
+                
+                // Restore slash and move to next component
+                *next_slash = '/';
+                p = next_slash + 1;
+            }
+            
+            free(path);
+        }
+        
+        // Move the metadata file
+        if (rename(source_meta, dest_meta) != 0 && errno != ENOENT) {
+            // If the source metadata doesn't exist, that's fine - we'll create a new one
+            if (errno != ENOENT) {
+                response->error_code = ERR_INTERNAL;
+                snprintf(response->data, BUFFER_SIZE, "Failed to move metadata: %s", strerror(errno));
+                pthread_mutex_unlock(&file_mutex);
+                return;
+            }
+        }
+    }
+    
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, "Moved '%s' to '%s'", 
+             strrchr(source, '/') ? strrchr(source, '/') + 1 : source, 
+             dest);
+    
+    log_message("STORAGE_SERVER", "INFO", "File moved: %s -> %s by %s", 
+               source, dest, msg->username);
+               
+    pthread_mutex_unlock(&file_mutex);
+}
+
+// View folder contents with detailed information
 void handle_view_folder(Message* msg, Message* response) {
     pthread_mutex_lock(&file_mutex);
     
     char folderpath[MAX_PATH];
-    snprintf(folderpath, MAX_PATH, "data/files/%s", msg->filename);
+    snprintf(folderpath, sizeof(folderpath), "data/files/%s", msg->filename);
     
-    DIR* dir = opendir(folderpath);
-    if (!dir) {
-        response->error_code = ERR_FILE_NOT_FOUND;
-        strcpy(response->data, "Folder not found");
+    // Validate path (prevent directory traversal)
+    if (strstr(msg->filename, "..") != NULL || strstr(msg->filename, "//") != NULL) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Invalid folder path");
         pthread_mutex_unlock(&file_mutex);
         return;
     }
     
-    char result[BUFFER_SIZE] = "";
+    DIR* dir = opendir(folderpath);
+    if (!dir) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "Folder '%s' not found: %s", msg->filename, strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Initialize response buffer
+    char* result = (char*)malloc(BUFFER_SIZE);
+    if (!result) {
+        closedir(dir);
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Memory allocation failed");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Add header
+    int pos = snprintf(result, BUFFER_SIZE, "\nContents of '%s':\n", 
+                      strcmp(msg->filename, "") == 0 ? "/" : msg->filename);
+    
+    // Add column headers
+    pos += snprintf(result + pos, BUFFER_SIZE - pos, 
+                   "%-40s %10s  %-15s  %-16s  %s\n", 
+                   "Name", "Size", "Owner", "Modified", "Last Accessed By");
+    pos += snprintf(result + pos, BUFFER_SIZE - pos, 
+                   "%-40s %10s  %-15s  %-16s  %s\n", 
+                   "----", "----", "-----", "--------", "----------------");
+    
     struct dirent* entry;
     int count = 0;
     
+    // First count the number of entries
     while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
-            if (count > 0) strcat(result, "\n");
-            strcat(result, entry->d_name);
-            count++;
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
         }
+        count++;
     }
+    rewinddir(dir);
+    
+    // Allocate array to store entries for sorting
+    struct dirent** entries = (struct dirent**)malloc(count * sizeof(struct dirent*));
+    if (!entries) {
+        free(result);
+        closedir(dir);
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Memory allocation failed");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Read directory entries
+    int i = 0;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        
+        // Allocate memory for the dirent structure
+        entries[i] = (struct dirent*)malloc(sizeof(struct dirent) + strlen(entry->d_name) + 1);
+        if (!entries[i]) {
+            // Free previously allocated entries
+            for (int j = 0; j < i; j++) {
+                free(entries[j]);
+            }
+            free(entries);
+            free(result);
+            closedir(dir);
+            response->error_code = ERR_INTERNAL;
+            strcpy(response->data, "Memory allocation failed");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+        
+        // Copy the dirent structure
+        memcpy(entries[i], entry, sizeof(struct dirent) + strlen(entry->d_name) + 1);
+        i++;
+    }
+    
     closedir(dir);
     
+    // Sort entries alphabetically
+    for (int j = 0; j < count - 1; j++) {
+        for (int k = j + 1; k < count; k++) {
+            if (strcasecmp(entries[j]->d_name, entries[k]->d_name) > 0) {
+                struct dirent* temp = entries[j];
+                entries[j] = entries[k];
+                entries[k] = temp;
+            }
+        }
+    }
+    
+    // Process each entry
+    for (i = 0; i < count; i++) {
+        entry = entries[i];
+        char fullpath[MAX_PATH];
+        snprintf(fullpath, sizeof(fullpath), "%s/%s", folderpath, entry->d_name);
+        
+        struct stat st;
+        if (stat(fullpath, &st) != 0) {
+            continue;
+        }
+        
+        // Get relative path for metadata lookup
+        char rel_path[MAX_PATH];
+        if (strcmp(msg->filename, "") == 0) {
+            snprintf(rel_path, sizeof(rel_path), "%s", entry->d_name);
+        } else {
+            snprintf(rel_path, sizeof(rel_path), "%s/%s", msg->filename, entry->d_name);
+        }
+        
+        // Get file metadata if available
+        FileInfo info;
+        ACLEntry acl[MAX_ACL_ENTRIES];
+        int acl_count = 0;
+        
+        if (load_metadata(rel_path, &info, acl, &acl_count) == 0) {
+            // Format last modified time
+            char time_str[64];
+            struct tm* timeinfo = localtime(&info.modified);
+            strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M", timeinfo);
+            
+            if (S_ISDIR(st.st_mode)) {
+                // Count items in directory
+                int item_count = 0;
+                DIR* subdir = opendir(fullpath);
+                if (subdir) {
+                    struct dirent* subentry;
+                    while ((subentry = readdir(subdir)) != NULL) {
+                        if (strcmp(subentry->d_name, ".") != 0 && strcmp(subentry->d_name, "..") != 0) {
+                            item_count++;
+                        }
+                    }
+                    closedir(subdir);
+                }
+                
+                // Add directory entry
+                pos += snprintf(result + pos, BUFFER_SIZE - pos, 
+                              "%s%-40s %10s  %-15s  %s  %s\n",
+                              S_ISLNK(st.st_mode) ? "@" : "/",
+                              entry->d_name, 
+                              "", // No size for directories
+                              info.owner,
+                              time_str,
+                              info.last_accessed_by);
+            } else {
+                // Add file entry
+                char size_str[16];
+                if (st.st_size < 1024) {
+                    snprintf(size_str, sizeof(size_str), "%ld B", (long)st.st_size);
+                } else if (st.st_size < 1024 * 1024) {
+                    snprintf(size_str, sizeof(size_str), "%.1f KB", (double)st.st_size / 1024);
+                } else {
+                    snprintf(size_str, sizeof(size_str), "%.1f MB", (double)st.st_size / (1024 * 1024));
+                }
+                
+                pos += snprintf(result + pos, BUFFER_SIZE - pos, 
+                              "%s%-40s %10s  %-15s  %s  %s\n",
+                              S_ISLNK(st.st_mode) ? "@" : " ",
+                              entry->d_name, 
+                              size_str,
+                              info.owner,
+                              time_str,
+                              info.last_accessed_by);
+            }
+        } else {
+            // Fallback to basic info if metadata not available
+            if (S_ISDIR(st.st_mode)) {
+                pos += snprintf(result + pos, BUFFER_SIZE - pos, 
+                              "%s%-40s %10s  %-15s  %-16s  %s\n",
+                              "/",
+                              entry->d_name, 
+                              "", "", "", "");
+            } else {
+                char size_str[16];
+                if (st.st_size < 1024) {
+                    snprintf(size_str, sizeof(size_str), "%ld B", (long)st.st_size);
+                } else if (st.st_size < 1024 * 1024) {
+                    snprintf(size_str, sizeof(size_str), "%.1f KB", (double)st.st_size / 1024);
+                } else {
+                    snprintf(size_str, sizeof(size_str), "%.1f MB", (double)st.st_size / (1024 * 1024));
+                }
+                
+                pos += snprintf(result + pos, BUFFER_SIZE - pos, 
+                              " %-40s %10s  %-15s  %-16s  %s\n",
+                              entry->d_name, 
+                              size_str,
+                              "-", "-", "-");
+            }
+        }
+        
+        // Check if we're running out of buffer space
+        if (pos > BUFFER_SIZE - 512) {
+            // Add a message that the output was truncated
+            pos = snprintf(result + BUFFER_SIZE - 64, 64, "\n... (output truncated)");
+            break;
+        }
+    }
+    
+    // Free allocated memory
+    for (i = 0; i < count; i++) {
+        free(entries[i]);
+    }
+    free(entries);
+    
+    if (count == 0) {
+        pos += snprintf(result + pos, BUFFER_SIZE - pos, "Folder is empty\n");
+    } else {
+        // Add summary
+        pos += snprintf(result + pos, BUFFER_SIZE - pos, "\nTotal: %d item%s\n", 
+                       count, count == 1 ? "" : "s");
+    }
+    
+    // Ensure null termination
+    if (pos >= BUFFER_SIZE) {
+        pos = BUFFER_SIZE - 1;
+    }
+    result[pos] = '\0';
+    
     response->error_code = SUCCESS;
-    snprintf(response->data, BUFFER_SIZE, "%s", result);
+    strncpy(response->data, result, BUFFER_SIZE - 1);
+    response->data[BUFFER_SIZE - 1] = '\0';
+    
+    free(result);
     log_message("STORAGE_SERVER", "INFO", "ViewFolder: %s by %s (%d items)", 
                 msg->filename, msg->username, count);
     
@@ -1276,45 +1711,94 @@ void handle_checkpoint(Message* msg, Message* response) {
     pthread_mutex_lock(&file_mutex);
     
     // Parse: filename|tag
-    char filename[MAX_FILENAME], tag[64];
+    char filename[MAX_PATH], tag[64];
     if (sscanf(msg->data, "%[^|]|%s", filename, tag) != 2) {
         response->error_code = ERR_INVALID_PARAMETERS;
-        strcpy(response->data, "Invalid parameters");
+        strcpy(response->data, "Usage: CHECKPOINT <filename> <tag>");
         pthread_mutex_unlock(&file_mutex);
         return;
     }
     
-    char filepath[MAX_PATH];
-    snprintf(filepath, MAX_PATH, "data/files/%s", filename);
+    // Validate tag (alphanumeric and underscores only)
+    for (char* p = tag; *p; p++) {
+        if (!isalnum(*p) && *p != '_') {
+            response->error_code = ERR_INVALID_PARAMETERS;
+            strcpy(response->data, "Tag can only contain alphanumeric characters and underscores");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+    }
     
-    char* content = load_file(filename);
-    if (!content) {
+    // Build full file path
+    char filepath[MAX_PATH];
+    snprintf(filepath, sizeof(filepath), "data/files/%s", filename);
+    
+    // Check if file exists and is accessible
+    if (access(filepath, F_OK) != 0) {
         response->error_code = ERR_FILE_NOT_FOUND;
-        strcpy(response->data, "File not found");
+        snprintf(response->data, BUFFER_SIZE, "File not found: %s", filename);
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Ensure checkpoints directory exists
+    char checkpoints_dir[MAX_PATH];
+    snprintf(checkpoints_dir, sizeof(checkpoints_dir), "data/checkpoints");
+    if (access(checkpoints_dir, F_OK) != 0) {
+        if (mkdir(checkpoints_dir, 0755) != 0) {
+            response->error_code = ERR_INTERNAL;
+            snprintf(response->data, BUFFER_SIZE, "Failed to create checkpoints directory");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+    }
+    
+    // Create a safe filename for the checkpoint
+    char safe_filename[MAX_PATH];
+    char* p = safe_filename;
+    for (const char* c = filename; *c && p < safe_filename + MAX_PATH - 1; c++) {
+        *p++ = (*c == '/') ? '_' : *c;
+    }
+    *p = '\0';
+    
+    // Build checkpoint path
+    char checkpoint_path[MAX_PATH];
+    snprintf(checkpoint_path, sizeof(checkpoint_path), "%s/%s_%s.ckpt", 
+             checkpoints_dir, safe_filename, tag);
+    
+    // Read file content
+    char* content = load_file(filepath);
+    if (!content) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to read file: %s", strerror(errno));
         pthread_mutex_unlock(&file_mutex);
         return;
     }
     
     // Save checkpoint
-    char checkpoint_path[MAX_PATH];
-    snprintf(checkpoint_path, MAX_PATH, "data/checkpoints/%s_%s.ckpt", filename, tag);
-    
     FILE* fp = fopen(checkpoint_path, "w");
-    if (fp) {
-        fprintf(fp, "%ld\n", time(NULL));
-        fprintf(fp, "%s", content);
-        fclose(fp);
-        
-        response->error_code = SUCCESS;
-        snprintf(response->data, BUFFER_SIZE, "Checkpoint created: %s", tag);
-        log_message("STORAGE_SERVER", "INFO", "Checkpoint: %s tag=%s by %s", 
-                    filename, tag, msg->username);
-    } else {
+    if (!fp) {
+        free(content);
         response->error_code = ERR_INTERNAL;
-        strcpy(response->data, "Failed to create checkpoint");
+        snprintf(response->data, BUFFER_SIZE, "Failed to create checkpoint: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
     }
     
+    // Write checkpoint metadata and content
+    time_t now = time(NULL);
+    fprintf(fp, "%ld\n%s\n%s\n%s\n", now, msg->username, filename, content);
+    fclose(fp);
     free(content);
+    
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, "Checkpoint '%s' created for %s at %s", 
+             tag, filename, ctime(&now));
+    response->data[strlen(response->data)-1] = '\0'; // Remove newline from ctime
+             
+    log_message("STORAGE_SERVER", "INFO", "Checkpoint created: %s@%s by %s", 
+               filename, tag, msg->username);
+    
     pthread_mutex_unlock(&file_mutex);
 }
 
@@ -1458,6 +1942,472 @@ void handle_list_checkpoints(Message* msg, Message* response) {
     pthread_mutex_unlock(&file_mutex);
 }
 
+// BONUS: Request access to a file
+void handle_request_access(Message* msg, Message* response) {
+    pthread_mutex_lock(&file_mutex);
+    
+    char filename[MAX_FILENAME], permission_str[16];
+    int permission;
+    
+    // Parse filename and permission type
+    if (sscanf(msg->data, "%[^|]|%s", filename, permission_str) != 2) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Usage: REQUESTACCESS <filename> <read|write>");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Parse permission type
+    if (strcasecmp(permission_str, "read") == 0) {
+        permission = PERM_READ;
+    } else if (strcasecmp(permission_str, "write") == 0) {
+        permission = PERM_WRITE;
+    } else {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        strcpy(response->data, "Invalid permission. Must be 'read' or 'write'");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Check if file exists
+    char filepath[MAX_PATH];
+    snprintf(filepath, sizeof(filepath), "data/files/%s", filename);
+    
+    if (access(filepath, F_OK) != 0) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "File not found: %s", filename);
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Check if user already has the requested permission
+    FileInfo info;
+    ACLEntry acl[MAX_ACL_ENTRIES];
+    int acl_count = 0;
+    
+    if (load_metadata(filename, &info, acl, &acl_count) == 0) {
+        // Check if user is the owner
+        if (strcmp(info.owner, msg->username) == 0) {
+            response->error_code = ERR_PERMISSION_DENIED;
+            strcpy(response->data, "You are the owner of this file");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+        
+        // Check if user already has the requested permission
+        for (int i = 0; i < acl_count; i++) {
+            if (strcmp(acl[i].username, msg->username) == 0) {
+                if ((acl[i].permission & permission) == permission) {
+                    response->error_code = ERR_PERMISSION_DENIED;
+                    snprintf(response->data, BUFFER_SIZE, 
+                            "You already have %s permission for this file", 
+                            permission == PERM_READ ? "read" : "write");
+                    pthread_mutex_unlock(&file_mutex);
+                    return;
+                }
+            }
+        }
+    } else {
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Failed to load file metadata");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Create requests directory if it doesn't exist
+    if (mkdir("data/requests", 0755) != 0 && errno != EEXIST) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to create requests directory: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Create a unique request ID
+    char request_id[64];
+    snprintf(request_id, sizeof(request_id), "%s_%s_%ld", 
+             msg->username, filename, time(NULL));
+    
+    // Create request file
+    char request_path[MAX_PATH];
+    snprintf(request_path, sizeof(request_path), "data/requests/%s.req", request_id);
+    
+    FILE* fp = fopen(request_path, "w");
+    if (!fp) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to create access request: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Write request data
+    fprintf(fp, "filename=%s\n", filename);
+    fprintf(fp, "requester=%s\n", msg->username);
+    fprintf(fp, "owner=%s\n", info.owner);
+    fprintf(fp, "permission=%d\n", permission);
+    fprintf(fp, "request_time=%ld\n", (long)time(NULL));
+    fprintf(fp, "pending=1\n");
+    
+    fclose(fp);
+    
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, 
+            "Access request for %s permission on '%s' has been sent to the owner (%s)",
+            permission == PERM_READ ? "read" : "read/write", filename, info.owner);
+            
+    log_message("STORAGE_SERVER", "INFO", "Access request: %s requested %s access to %s", 
+                msg->username, 
+                permission == PERM_READ ? "read" : "read/write", 
+                filename);
+                
+    pthread_mutex_unlock(&file_mutex);
+}
+
+// BONUS: View access requests for files owned by the current user
+void handle_view_requests(Message* msg, Message* response) {
+    pthread_mutex_lock(&file_mutex);
+    
+    // Create requests directory if it doesn't exist
+    if (mkdir("data/requests", 0755) != 0 && errno != EEXIST) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to access requests directory: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Open requests directory
+    DIR* dir = opendir("data/requests");
+    if (!dir) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to open requests directory: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    char result[BUFFER_SIZE] = "";
+    int pos = 0;
+    int count = 0;
+    
+    // Add header
+    pos = snprintf(result, BUFFER_SIZE, "Pending access requests for your files:\n");
+    pos += snprintf(result + pos, BUFFER_SIZE - pos, "%-20s %-20s %-10s %-30s %s\n", 
+                   "REQUEST ID", "FILENAME", "ACCESS", "REQUESTED BY", "TIME");
+    pos += snprintf(result + pos, BUFFER_SIZE - pos, "%s\n", 
+                   "---------------------------------------------------------------------");
+    
+    // Read directory entries
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        
+        // Check if it's a request file
+        if (strstr(entry->d_name, ".req") == NULL) {
+            continue;
+        }
+        
+        // Build full path to request file
+        char request_path[MAX_PATH];
+        snprintf(request_path, sizeof(request_path), "data/requests/%s", entry->d_name);
+        
+        // Read request file
+        FILE* fp = fopen(request_path, "r");
+        if (!fp) {
+            continue;
+        }
+        
+        char line[256];
+        char filename[MAX_FILENAME] = "";
+        char requester[MAX_USERNAME] = "";
+        char owner[MAX_USERNAME] = "";
+        int permission = 0;
+        time_t request_time = 0;
+        int pending = 0;
+        
+        while (fgets(line, sizeof(line), fp)) {
+            line[strcspn(line, "\n")] = '\0';
+            
+            if (strncmp(line, "filename=", 9) == 0) {
+                strncpy(filename, line + 9, MAX_FILENAME - 1);
+            } else if (strncmp(line, "requester=", 10) == 0) {
+                strncpy(requester, line + 10, MAX_USERNAME - 1);
+            } else if (strncmp(line, "owner=", 6) == 0) {
+                strncpy(owner, line + 6, MAX_USERNAME - 1);
+            } else if (strncmp(line, "permission=", 11) == 0) {
+                permission = atoi(line + 11);
+            } else if (strncmp(line, "request_time=", 13) == 0) {
+                request_time = (time_t)atol(line + 13);
+            } else if (strncmp(line, "pending=", 7) == 0) {
+                pending = atoi(line + 7);
+            }
+        }
+        fclose(fp);
+        
+        // Only show pending requests for files owned by the current user
+        if (pending && strcmp(owner, msg->username) == 0) {
+            // Format time
+            char time_str[64];
+            struct tm* timeinfo = localtime(&request_time);
+            strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", timeinfo);
+            
+            // Extract request ID from filename
+            char* req_id = strrchr(entry->d_name, '/');
+            if (!req_id) req_id = entry->d_name;
+            else req_id++;
+            
+            // Truncate .req extension
+            char* dot = strrchr(req_id, '.');
+            if (dot) *dot = '\0';
+            
+            // Add to result
+            pos += snprintf(result + pos, BUFFER_SIZE - pos, "%-20s %-20s %-10s %-30s %s\n", 
+                          req_id,
+                          filename,
+                          permission == PERM_READ ? "READ" : "WRITE",
+                          requester,
+                          time_str);
+            count++;
+        }
+    }
+    closedir(dir);
+    
+    if (count == 0) {
+        strcpy(response->data, "No pending access requests found for your files");
+    } else {
+        // Add instructions for the owner
+        pos += snprintf(result + pos, BUFFER_SIZE - pos, 
+                       "\nUse 'APPROVEREQUEST <request_id>' to grant access\n"
+                       "Use 'DENYREQUEST <request_id>' to deny access");
+        strncpy(response->data, result, BUFFER_SIZE - 1);
+        response->data[BUFFER_SIZE - 1] = '\0';
+    }
+    
+    response->error_code = SUCCESS;
+    log_message("STORAGE_SERVER", "INFO", "Viewed %d access requests by %s", 
+                count, msg->username);
+                
+    pthread_mutex_unlock(&file_mutex);
+}
+
+// BONUS: Approve an access request
+void handle_approve_request(Message* msg, Message* response) {
+    pthread_mutex_lock(&file_mutex);
+    
+    char request_id[256];
+    strncpy(request_id, msg->data, sizeof(request_id) - 1);
+    request_id[sizeof(request_id) - 1] = '\0';
+    
+    // Build request file path
+    char request_path[MAX_PATH];
+    snprintf(request_path, sizeof(request_path), "data/requests/%s.req", request_id);
+    
+    // Check if request exists
+    if (access(request_path, F_OK) != 0) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "Request not found: %s", request_id);
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Read request file
+    FILE* fp = fopen(request_path, "r");
+    if (!fp) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to read request: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    char line[256];
+    char filename[MAX_FILENAME] = "";
+    char requester[MAX_USERNAME] = "";
+    char owner[MAX_USERNAME] = "";
+    int permission = 0;
+    int pending = 0;
+    
+    while (fgets(line, sizeof(line), fp)) {
+        line[strcspn(line, "\n")] = '\0';
+        
+        if (strncmp(line, "filename=", 9) == 0) {
+            strncpy(filename, line + 9, MAX_FILENAME - 1);
+        } else if (strncmp(line, "requester=", 10) == 0) {
+            strncpy(requester, line + 10, MAX_USERNAME - 1);
+        } else if (strncmp(line, "owner=", 6) == 0) {
+            strncpy(owner, line + 6, MAX_USERNAME - 1);
+        } else if (strncmp(line, "permission=", 11) == 0) {
+            permission = atoi(line + 11);
+        } else if (strncmp(line, "pending=", 8) == 0) {
+            pending = atoi(line + 8);
+        }
+    }
+    fclose(fp);
+    
+    // Check if request is still pending
+    if (!pending) {
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "This request has already been processed");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Check if current user is the owner
+    if (strcmp(owner, msg->username) != 0) {
+        response->error_code = ERR_PERMISSION_DENIED;
+        strcpy(response->data, "Only the file owner can approve access requests");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Load file metadata
+    FileInfo info;
+    ACLEntry acl[MAX_ACL_ENTRIES];
+    int acl_count = 0;
+    
+    if (load_metadata(filename, &info, acl, &acl_count) != 0) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "File not found: %s", filename);
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Check if user already has an ACL entry
+    int user_found = 0;
+    for (int i = 0; i < acl_count; i++) {
+        if (strcmp(acl[i].username, requester) == 0) {
+            // Update existing permission
+            acl[i].permission |= permission;
+            user_found = 1;
+            break;
+        }
+    }
+    
+    // Add new ACL entry if user doesn't have one
+    if (!user_found && acl_count < MAX_ACL_ENTRIES) {
+        strncpy(acl[acl_count].username, requester, MAX_USERNAME - 1);
+        acl[acl_count].permission = permission;
+        acl_count++;
+    } else if (acl_count >= MAX_ACL_ENTRIES) {
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Maximum number of ACL entries reached");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Save updated metadata
+    if (save_metadata(filename, &info, acl, acl_count) != 0) {
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Failed to update file permissions");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Mark request as processed
+    fp = fopen(request_path, "a");
+    if (fp) {
+        fprintf(fp, "pending=0\n");
+        fclose(fp);
+    }
+    
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, 
+            "Granted %s %s access to file '%s'",
+            requester,
+            permission == PERM_READ ? "read" : "read/write",
+            filename);
+            
+    log_message("STORAGE_SERVER", "INFO", "Access approved: %s granted %s access to %s by %s", 
+                requester,
+                permission == PERM_READ ? "read" : "read/write",
+                filename,
+                msg->username);
+                
+    pthread_mutex_unlock(&file_mutex);
+}
+
+// BONUS: Deny an access request
+void handle_deny_request(Message* msg, Message* response) {
+    pthread_mutex_lock(&file_mutex);
+    
+    char request_id[256];
+    strncpy(request_id, msg->data, sizeof(request_id) - 1);
+    request_id[sizeof(request_id) - 1] = '\0';
+    
+    // Build request file path
+    char request_path[MAX_PATH];
+    snprintf(request_path, sizeof(request_path), "data/requests/%s.req", request_id);
+    
+    // Check if request exists
+    if (access(request_path, F_OK) != 0) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        snprintf(response->data, BUFFER_SIZE, "Request not found: %s", request_id);
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Read request file to get owner
+    FILE* fp = fopen(request_path, "r");
+    if (!fp) {
+        response->error_code = ERR_INTERNAL;
+        snprintf(response->data, BUFFER_SIZE, "Failed to read request: %s", strerror(errno));
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    char line[256];
+    char filename[MAX_FILENAME] = "";
+    char requester[MAX_USERNAME] = "";
+    char owner[MAX_USERNAME] = "";
+    int pending = 0;
+    
+    while (fgets(line, sizeof(line), fp)) {
+        line[strcspn(line, "\n")] = '\0';
+        
+        if (strncmp(line, "filename=", 9) == 0) {
+            strncpy(filename, line + 9, MAX_FILENAME - 1);
+        } else if (strncmp(line, "requester=", 10) == 0) {
+            strncpy(requester, line + 10, MAX_USERNAME - 1);
+        } else if (strncmp(line, "owner=", 6) == 0) {
+            strncpy(owner, line + 6, MAX_USERNAME - 1);
+        } else if (strncmp(line, "pending=", 8) == 0) {
+            pending = atoi(line + 8);
+        }
+    }
+    fclose(fp);
+    
+    // Check if request is still pending
+    if (!pending) {
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "This request has already been processed");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Check if current user is the owner
+    if (strcmp(owner, msg->username) != 0) {
+        response->error_code = ERR_PERMISSION_DENIED;
+        strcpy(response->data, "Only the file owner can deny access requests");
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Mark request as processed
+    fp = fopen(request_path, "a");
+    if (fp) {
+        fprintf(fp, "pending=0\n");
+        fclose(fp);
+    }
+    
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, 
+            "Access request from '%s' for file '%s' has been denied",
+            requester, filename);
+            
+    log_message("STORAGE_SERVER", "INFO", "Access denied: %s denied access to %s for %s", 
+                msg->username, filename, requester);
+                
+    pthread_mutex_unlock(&file_mutex);
+}
+
 void* handle_ss_client(void* arg) {
     int client_socket = *(int*)arg;
     free(arg);
@@ -1529,6 +2479,18 @@ void* handle_ss_client(void* arg) {
             case CMD_LISTCHECKPOINTS:
                 handle_list_checkpoints(&msg, &response);
                 break;
+            case CMD_REQUESTACCESS:
+                handle_request_access(&msg, &response);
+                break;
+            case CMD_VIEWREQUESTS:
+                handle_view_requests(&msg, &response);
+                break;
+            case CMD_APPROVEREQUEST:
+                handle_approve_request(&msg, &response);
+                break;
+            case CMD_DENYREQUEST:
+                handle_deny_request(&msg, &response);
+                break;
             default:
                 response.error_code = ERR_INVALID_COMMAND;
         }
@@ -1552,6 +2514,7 @@ int main() {
     mkdir("data/metadata", 0755);
     mkdir("data/undo", 0755);
     mkdir("data/checkpoints", 0755);
+    mkdir("data/requests", 0755);
     mkdir("logs", 0755);
     
     log_message("STORAGE_SERVER", "INFO", "Storage Server %s starting", SS_ID);
