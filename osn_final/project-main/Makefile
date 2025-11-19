@@ -35,18 +35,18 @@ dirs:
 	@mkdir -p $(DATA_DIR)/files $(DATA_DIR)/metadata $(DATA_DIR)/undo
 
 # Name Server
-$(NM_BIN): $(NM_OBJ) $(COMMON_OBJ)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+$(NM_BIN): dirs $(NM_OBJ) $(COMMON_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(NM_OBJ) $(COMMON_OBJ) $(LDFLAGS)
 	@echo "Built Name Server"
 
 # Storage Server
-$(SS_BIN): $(SS_OBJ) $(COMMON_OBJ)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+$(SS_BIN): dirs $(SS_OBJ) $(COMMON_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(SS_OBJ) $(COMMON_OBJ) $(LDFLAGS)
 	@echo "Built Storage Server"
 
 # Client
-$(CLIENT_BIN): $(CLIENT_OBJ) $(COMMON_OBJ)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+$(CLIENT_BIN): dirs $(CLIENT_OBJ) $(COMMON_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(CLIENT_OBJ) $(COMMON_OBJ) $(LDFLAGS)
 	@echo "Built Client"
 
 # Compile object files
@@ -58,8 +58,8 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 clean:
 	rm -rf $(OBJ_DIR) $(BIN_DIR)
 	@echo "Cleaned build artifacts"
-	@rm -f $(DATA_DIR)/files/* 2>/dev/null || true
-	@rm -f $(DATA_DIR)/metadata/* 2>/dev/null || true
+	@rm -rf $(DATA_DIR)/files/* 2>/dev/null || true
+	@rm -rf $(DATA_DIR)/metadata/* 2>/dev/null || true
 	@echo "" > $(DATA_DIR)/file_registry.txt
 	@echo "" > $(DATA_DIR)/acl_registry.txt
 	@find logs -name "*.log" -type f -exec truncate -s 0 {} \; 2>/dev/null || true

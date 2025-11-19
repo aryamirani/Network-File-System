@@ -70,13 +70,29 @@ void load_file_registry() {
     
     char line[1024];
     while (fgets(line, sizeof(line), fp)) {
+        // Skip empty lines or lines with only whitespace
+        int is_empty = 1;
+        for (char* p = line; *p; p++) {
+            if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
+                is_empty = 0;
+                break;
+            }
+        }
+        if (is_empty) continue;
+        
         FileInfo* info = (FileInfo*)malloc(sizeof(FileInfo));
         char accessed_by[MAX_USERNAME];
         
-        sscanf(line, "%[^|]|%[^|]|%[^|]|%ld|%ld|%ld|%[^|]|%d|%d",
+        int fields = sscanf(line, "%[^|]|%[^|]|%[^|]|%ld|%ld|%ld|%[^|]|%d|%d",
                info->filename, info->owner, info->ss_id,
                &info->created, &info->modified, &info->accessed,
                accessed_by, &info->word_count, &info->char_count);
+        
+        // Skip if not enough fields were parsed
+        if (fields < 9 || strlen(info->filename) == 0) {
+            free(info);
+            continue;
+        }
         
         strncpy(info->last_accessed_by, accessed_by, MAX_USERNAME - 1);
         
@@ -1093,48 +1109,81 @@ void handle_approve_request(Message* msg, Message* response) {
         return;
     }
     
-    // Add access permission
+    // Get SS info to forward the ACL update
+    StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, file->ss_id);
+    if (!ss || !ss->connected) {
+        pthread_mutex_unlock(&registry_mutex);
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        strcpy(response->data, "Storage server unavailable");
+        return;
+    }
+    
+    // Forward to storage server first
+    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in ss_addr;
+    memset(&ss_addr, 0, sizeof(ss_addr));
+    ss_addr.sin_family = AF_INET;
+    ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
+    ss_addr.sin_port = htons(ss->client_port);
+    
+    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
+        pthread_mutex_unlock(&registry_mutex);
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        strcpy(response->data, "Failed to connect to storage server");
+        return;
+    }
+    
+    Message ss_msg;
+    memset(&ss_msg, 0, sizeof(Message));
+    ss_msg.msg_type = MSG_SS_COMMAND;
+    ss_msg.command = CMD_ADDACCESS;
+    strncpy(ss_msg.filename, filename, MAX_FILENAME - 1);
+    strncpy(ss_msg.username, msg->username, MAX_USERNAME - 1);
+    char perm_char = (permissions & PERM_WRITE) ? 'W' : 'R';
+    snprintf(ss_msg.data, BUFFER_SIZE, "%s:%c", requester, perm_char);
+    
+    send_message(ss_socket, &ss_msg);
+    
+    Message ss_response;
+    int ss_success = 0;
+    if (receive_message(ss_socket, &ss_response) >= 0 && ss_response.error_code == SUCCESS) {
+        ss_success = 1;
+    }
+    close(ss_socket);
+    
+    if (!ss_success) {
+        pthread_mutex_unlock(&registry_mutex);
+        response->error_code = ERR_INTERNAL;
+        strcpy(response->data, "Failed to update storage server ACL");
+        return;
+    }
+    
+    // Add access permission in Name Server
     char acl_key[MAX_FILENAME + MAX_USERNAME + 2];
     snprintf(acl_key, sizeof(acl_key), "%s:%s", filename, requester);
     
-    // Check if ACL entry already exists
-    if (hashmap_contains(acl_registry, acl_key)) {
-        // Update existing entry
-        ACLEntry* existing = (ACLEntry*)hashmap_get(acl_registry, acl_key);
-        existing->permission = permissions;
+    // Update or create ACL entry
+    int* perm = (int*)hashmap_get(acl_registry, acl_key);
+    if (perm) {
+        *perm = permissions;
     } else {
-        // Create new ACL entry
-        ACLEntry* acl = (ACLEntry*)malloc(sizeof(ACLEntry));
-        if (!acl) {
+        perm = malloc(sizeof(int));
+        if (!perm) {
             pthread_mutex_unlock(&registry_mutex);
             response->error_code = ERR_INTERNAL;
             strcpy(response->data, "Memory allocation failed");
             return;
         }
-        
-        strncpy(acl->username, requester, MAX_USERNAME - 1);
-        acl->username[MAX_USERNAME - 1] = '\0';
-        acl->permission = permissions;
-        
+        *perm = permissions;
         char* key = strdup(acl_key);
         if (!key) {
-            free(acl);
+            free(perm);
             pthread_mutex_unlock(&registry_mutex);
             response->error_code = ERR_INTERNAL;
             strcpy(response->data, "Memory allocation failed");
             return;
         }
-        
-        // hashmap_put doesn't return a value, so we'll just verify the key was added
-        hashmap_put(acl_registry, key, acl);
-        if (!hashmap_contains(acl_registry, key)) {
-            free(key);
-            free(acl);
-            pthread_mutex_unlock(&registry_mutex);
-            response->error_code = ERR_INTERNAL;
-            strcpy(response->data, "Failed to add access control entry");
-            return;
-        }
+        hashmap_put(acl_registry, key, perm);
     }
     
     req->pending = 0; // Mark as processed

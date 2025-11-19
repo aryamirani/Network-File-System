@@ -565,9 +565,14 @@ void handle_write_commit(Message* msg, Message* response) {
         }
         
         char new_sentence[MAX_SENTENCE_LENGTH];
+        // Get current word count for better error message
+        char temp_words[MAX_WORDS][MAX_WORD_LENGTH];
+        int current_word_count = parse_words(sentence, temp_words, MAX_WORDS);
+        
         if (insert_word(sentence, word_index, word, new_sentence, MAX_SENTENCE_LENGTH) != SUCCESS) {
             response->error_code = ERR_INVALID_INDEX;
-            snprintf(response->data, BUFFER_SIZE, "Invalid word index");
+            snprintf(response->data, BUFFER_SIZE, "Invalid word index %d for sentence %d (has %d words, valid range: 0-%d)", 
+                    word_index, sentence_index, current_word_count, current_word_count);
             pthread_mutex_unlock(&file_mutex);
             return;
         }

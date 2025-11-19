@@ -1,0 +1,13 @@
+[2025-11-19 22:49:51] [INFO] Received signal 2, shutting down...
+[2025-11-19 22:49:51] [INFO] Storage Server shutdown complete
+[2025-11-19 22:50:02] [INFO] Storage Server SS1 starting
+[2025-11-19 22:50:02] [INFO] Registered with NM: SS SS1 registered successfully
+[2025-11-19 22:50:02] [INFO] Storage Server listening on port 7000
+[2025-11-19 22:50:22] [INFO] Client connected from 127.0.0.1:54996
+[2025-11-19 22:50:22] [INFO] File created: file1.txt by pranshul
+[2025-11-19 22:50:38] [INFO] Client connected from 127.0.0.1:43244
+[2025-11-19 22:50:38] [INFO] AddAccess: file1.txt granted to arya by pranshul
+[2025-11-19 22:51:08] [INFO] Client connected from 127.0.0.1:43912
+[2025-11-19 22:51:08] [INFO] Info: file1.txt by pranshul
+[2025-11-19 22:53:54] [INFO] Received signal 2, shutting down...
+[2025-11-19 22:53:54] [INFO] Storage Server shutdown complete

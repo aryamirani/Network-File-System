@@ -939,10 +939,15 @@ void cmd_move(char* filename, char* foldername) {
         return;
     }
     
-    // Parse SS info
+    if (response.error_code != SUCCESS) {
+        printf("ERROR: %s\n\n", get_error_message(response.error_code));
+        return;
+    }
+    
+    // Parse SS info (format: IP|port)
     char ss_ip[64];
     int ss_port;
-    if (sscanf(response.data, "%[^:]:%d", ss_ip, &ss_port) != 2) {
+    if (sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port) != 2) {
         printf("ERROR: Invalid server response\n");
         return;
     }
@@ -999,10 +1004,15 @@ void cmd_viewfolder(char* foldername) {
         return;
     }
     
-    // Parse SS info
+    if (response.error_code != SUCCESS) {
+        printf("ERROR: %s\n\n", get_error_message(response.error_code));
+        return;
+    }
+    
+    // Parse SS info (format: IP|port)
     char ss_ip[64];
     int ss_port;
-    if (sscanf(response.data, "%[^:]:%d", ss_ip, &ss_port) != 2) {
+    if (sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port) != 2) {
         printf("ERROR: Invalid server response\n");
         return;
     }
@@ -1059,10 +1069,15 @@ void cmd_checkpoint(char* filename, char* tag) {
         return;
     }
     
-    // Parse SS info
+    if (response.error_code != SUCCESS) {
+        printf("ERROR: %s\n\n", get_error_message(response.error_code));
+        return;
+    }
+    
+    // Parse SS info (format: IP|port)
     char ss_ip[64];
     int ss_port;
-    if (sscanf(response.data, "%[^:]:%d", ss_ip, &ss_port) != 2) {
+    if (sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port) != 2) {
         printf("ERROR: Invalid server response\n");
         return;
     }
@@ -1119,10 +1134,15 @@ void cmd_viewcheckpoint(char* filename, char* tag) {
         return;
     }
     
-    // Parse SS info
+    if (response.error_code != SUCCESS) {
+        printf("ERROR: %s\n\n", get_error_message(response.error_code));
+        return;
+    }
+    
+    // Parse SS info (format: IP|port)
     char ss_ip[64];
     int ss_port;
-    if (sscanf(response.data, "%[^:]:%d", ss_ip, &ss_port) != 2) {
+    if (sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port) != 2) {
         printf("ERROR: Invalid server response\n");
         return;
     }
@@ -1179,10 +1199,15 @@ void cmd_revert(char* filename, char* tag) {
         return;
     }
     
-    // Parse SS info
+    if (response.error_code != SUCCESS) {
+        printf("ERROR: %s\n\n", get_error_message(response.error_code));
+        return;
+    }
+    
+    // Parse SS info (format: IP|port)
     char ss_ip[64];
     int ss_port;
-    if (sscanf(response.data, "%[^:]:%d", ss_ip, &ss_port) != 2) {
+    if (sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port) != 2) {
         printf("ERROR: Invalid server response\n");
         return;
     }
@@ -1239,10 +1264,15 @@ void cmd_listcheckpoints(char* filename) {
         return;
     }
     
-    // Parse SS info
+    if (response.error_code != SUCCESS) {
+        printf("ERROR: %s\n\n", get_error_message(response.error_code));
+        return;
+    }
+    
+    // Parse SS info (format: IP|port)
     char ss_ip[64];
     int ss_port;
-    if (sscanf(response.data, "%[^:]:%d", ss_ip, &ss_port) != 2) {
+    if (sscanf(response.data, "%[^|]|%d", ss_ip, &ss_port) != 2) {
         printf("ERROR: Invalid server response\n");
         return;
     }
@@ -1289,7 +1319,7 @@ void cmd_requestaccess(char* filename) {
     msg.msg_type = MSG_COMMAND;
     msg.command = CMD_REQUESTACCESS;
     strncpy(msg.username, username, MAX_USERNAME - 1);
-    strncpy(msg.filename, filename, MAX_FILENAME - 1);
+    strncpy(msg.data, filename, BUFFER_SIZE - 1);  // Send filename in data field
     
     send_message(nm_socket, &msg);
     

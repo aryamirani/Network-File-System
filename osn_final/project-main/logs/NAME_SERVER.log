@@ -1,0 +1,68 @@
+[2025-11-19 22:49:52] [INFO] Received signal 2, shutting down...
+[2025-11-19 22:50:00] [INFO] Name Server initialized
+[2025-11-19 22:50:00] [INFO] Loaded file: 
+ (owner: , SS: )
+[2025-11-19 22:50:00] [INFO] ACL registry loaded (0 entries)
+[2025-11-19 22:50:00] [INFO] Name Server listening on port 5000
+[2025-11-19 22:50:02] [INFO] New client connected from 127.0.0.1:33394
+[2025-11-19 22:50:02] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: none)
+[2025-11-19 22:50:08] [INFO] New client connected from 127.0.0.1:33404
+[2025-11-19 22:50:08] [INFO] User registered: arya from 127.0.0.1:0
+[2025-11-19 22:50:12] [INFO] New client connected from 127.0.0.1:51064
+[2025-11-19 22:50:12] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:50:13] [INFO] New client connected from 127.0.0.1:51068
+[2025-11-19 22:50:13] [INFO] User registered: pranshul from 127.0.0.1:0
+[2025-11-19 22:50:22] [INFO] File registry saved (2 files)
+[2025-11-19 22:50:22] [INFO] File created: file1.txt (owner: pranshul, SS: SS1, load: 1 files)
+[2025-11-19 22:50:22] [INFO] New client connected from 127.0.0.1:58230
+[2025-11-19 22:50:22] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:50:32] [INFO] New client connected from 127.0.0.1:48378
+[2025-11-19 22:50:32] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:50:38] [INFO] ADDACCESS: pranshul granted W permission on file1.txt to arya
+[2025-11-19 22:50:42] [INFO] New client connected from 127.0.0.1:56088
+[2025-11-19 22:50:42] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:50:43] [INFO] VIEW command: 1 files listed for arya (all=0, details=0)
+[2025-11-19 22:50:44] [INFO] VIEW command: 1 files listed for arya (all=0, details=1)
+[2025-11-19 22:50:47] [INFO] VIEW command: 2 files listed for arya (all=1, details=1)
+[2025-11-19 22:50:52] [INFO] New client connected from 127.0.0.1:58844
+[2025-11-19 22:50:52] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:50:54] [INFO] VIEW command: 2 files listed for arya (all=1, details=1)
+[2025-11-19 22:50:57] [INFO] VIEW command: 1 files listed for arya (all=0, details=1)
+[2025-11-19 22:51:02] [INFO] New client connected from 127.0.0.1:44416
+[2025-11-19 22:51:02] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:51:08] [INFO] READ: pranshul redirecting file1.txt to SS SS1
+[2025-11-19 22:51:12] [INFO] New client connected from 127.0.0.1:44428
+[2025-11-19 22:51:12] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:51:22] [INFO] New client connected from 127.0.0.1:36230
+[2025-11-19 22:51:22] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:51:32] [INFO] New client connected from 127.0.0.1:41246
+[2025-11-19 22:51:33] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:51:43] [INFO] New client connected from 127.0.0.1:46988
+[2025-11-19 22:51:43] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:51:53] [INFO] New client connected from 127.0.0.1:60624
+[2025-11-19 22:51:53] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:52:03] [INFO] New client connected from 127.0.0.1:42682
+[2025-11-19 22:52:03] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:52:13] [INFO] New client connected from 127.0.0.1:57758
+[2025-11-19 22:52:13] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:52:23] [INFO] New client connected from 127.0.0.1:57930
+[2025-11-19 22:52:23] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:52:33] [INFO] New client connected from 127.0.0.1:59596
+[2025-11-19 22:52:33] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:52:43] [INFO] New client connected from 127.0.0.1:36552
+[2025-11-19 22:52:43] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:52:53] [INFO] New client connected from 127.0.0.1:51154
+[2025-11-19 22:52:53] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:53:03] [INFO] New client connected from 127.0.0.1:43258
+[2025-11-19 22:53:03] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:53:13] [INFO] New client connected from 127.0.0.1:44856
+[2025-11-19 22:53:13] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:53:23] [INFO] New client connected from 127.0.0.1:55254
+[2025-11-19 22:53:23] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:53:33] [INFO] New client connected from 127.0.0.1:36576
+[2025-11-19 22:53:33] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:53:43] [INFO] New client connected from 127.0.0.1:41912
+[2025-11-19 22:53:43] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:53:53] [INFO] New client connected from 127.0.0.1:43432
+[2025-11-19 22:53:53] [INFO] Storage Server registered: SS1 at 127.0.0.1:7000 (replica: SS1)
+[2025-11-19 22:53:55] [INFO] Received signal 2, shutting down...
