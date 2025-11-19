@@ -676,6 +676,57 @@ void handle_lock_acquire(Message* msg, Message* response) {
         return;
     }
     
+    // Get SS info
+    StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, info->ss_id);
+    if (!ss) {
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        snprintf(response->data, BUFFER_SIZE, "Storage server unavailable");
+        pthread_mutex_unlock(&registry_mutex);
+        return;
+    }
+    
+    pthread_mutex_unlock(&registry_mutex);
+    
+    // Validate sentence index with Storage Server
+    int ss_socket = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in ss_addr;
+    memset(&ss_addr, 0, sizeof(ss_addr));
+    ss_addr.sin_family = AF_INET;
+    ss_addr.sin_addr.s_addr = inet_addr(ss->ip);
+    ss_addr.sin_port = htons(ss->client_port);  // Use client_port, not nm_port
+    
+    if (connect(ss_socket, (struct sockaddr*)&ss_addr, sizeof(ss_addr)) < 0) {
+        response->error_code = ERR_STORAGE_SERVER_DOWN;
+        snprintf(response->data, BUFFER_SIZE, "Storage server unavailable");
+        close(ss_socket);
+        return;
+    }
+    
+    // Send validation request
+    Message validate_msg;
+    memset(&validate_msg, 0, sizeof(Message));
+    validate_msg.command = CMD_VALIDATE_SENTENCE;
+    strncpy(validate_msg.filename, msg->filename, MAX_FILENAME - 1);
+    snprintf(validate_msg.data, BUFFER_SIZE, "%d", sentence_index);
+    
+    send_message(ss_socket, &validate_msg);
+    
+    Message validate_response;
+    if (receive_message(ss_socket, &validate_response) < 0 || validate_response.error_code != SUCCESS) {
+        response->error_code = validate_response.error_code;
+        // Use Storage Server's error message if available, otherwise provide default
+        if (strlen(validate_response.data) > 0) {
+            snprintf(response->data, BUFFER_SIZE, "%s", validate_response.data);
+        } else {
+            snprintf(response->data, BUFFER_SIZE, "Sentence index %d out of range", sentence_index);
+        }
+        close(ss_socket);
+        return;
+    }
+    close(ss_socket);
+    
+    pthread_mutex_lock(&registry_mutex);
+    
     // Check if sentence is already locked
     SentenceLock* existing_lock = (SentenceLock*)hashmap_get(sentence_locks, lock_key);
     if (existing_lock) {
@@ -707,15 +758,7 @@ void handle_lock_acquire(Message* msg, Message* response) {
     
     hashmap_put(sentence_locks, lock_key, lock);
     
-    // Get SS info to return
-    StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, info->ss_id);
-    if (!ss) {
-        response->error_code = ERR_STORAGE_SERVER_DOWN;
-        snprintf(response->data, BUFFER_SIZE, "Storage server unavailable");
-        pthread_mutex_unlock(&registry_mutex);
-        return;
-    }
-    
+    // SS info already retrieved earlier, reuse it
     response->error_code = SUCCESS;
     snprintf(response->data, BUFFER_SIZE, "%s|%d", ss->ip, ss->client_port);
     

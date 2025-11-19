@@ -47,10 +47,22 @@ make run-client
 ### Sentence and Word-Level Operations
 - **STREAM** `<filename>` - Stream file content word by word
 - **WRITE** - Interactive word-level editing with sentence locking
-  - Format: `<word_index>` `<content>`
-  - Type `ETIRW` when done to commit changes
-  - Word index 0 inserts at the beginning
-  - Automatically handles multi-word insertions
+  - Stage 1: Lock a sentence with `WRITE <filename> <sentence_index>`
+    - Sentences are indexed starting from 0
+    - File is split by delimiters: `.`, `!`, `?`
+  - Stage 2: Apply word-level updates
+    - Format: `<word_index> <content>`
+    - Word indices start at 0 (use 0 for empty sentence or to insert at beginning)
+    - Content can include multiple words and sentence delimiters
+    - Sentences are re-parsed after each update
+    - Type `ETIRW` when done to commit changes
+  - Example:
+    ```
+    WRITE myfile.txt 0
+    0 Hello world. This is a test.
+    ETIRW
+    ```
+  
 - **UNDO** `<filename>` - Revert last write operation
 
 ### Access Control & Permissions

@@ -460,8 +460,80 @@ void handle_read_file(Message* msg, Message* response) {
     pthread_mutex_unlock(&file_mutex);
 }
 
+void handle_validate_sentence(Message* msg, Message* response) {
+    pthread_mutex_lock(&file_mutex);
+    
+    int sentence_index;
+    sscanf(msg->data, "%d", &sentence_index);
+    
+    // Get file path
+    char file_path[MAX_PATH];
+    snprintf(file_path, sizeof(file_path), "data/files/%s", msg->filename);
+    
+    // Check if file exists
+    FILE* file = fopen(file_path, "r");
+    if (!file) {
+        response->error_code = ERR_FILE_NOT_FOUND;
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    // Read file content
+    char content[BUFFER_SIZE];
+    size_t content_len = fread(content, 1, BUFFER_SIZE - 1, file);
+    content[content_len] = '\0';
+    fclose(file);
+    
+    // Parse into sentences
+    char sentences[MAX_SENTENCES][MAX_SENTENCE_LENGTH];
+    int num_sentences = parse_sentences(content, sentences, MAX_SENTENCES);
+    
+    // Check if the last sentence ends with a delimiter
+    int can_append_new_sentence = 0;
+    if (num_sentences > 0) {
+        int last_idx = num_sentences - 1;
+        int len = strlen(sentences[last_idx]);
+        if (len > 0) {
+            char last_char = sentences[last_idx][len - 1];
+            if (last_char == '.' || last_char == '!' || last_char == '?') {
+                can_append_new_sentence = 1;
+            }
+        }
+    } else if (content_len == 0) {
+        // Empty file - can write to sentence 0
+        can_append_new_sentence = 1;
+    }
+    
+    // Allow writing to:
+    // 1. Any existing sentence (0 to num_sentences-1)
+    // 2. The next sentence (num_sentences) ONLY if last sentence has delimiter OR file is empty
+    int max_valid_index = num_sentences - 1;
+    if (can_append_new_sentence) {
+        max_valid_index = num_sentences;
+    }
+    
+    if (sentence_index < 0 || sentence_index > max_valid_index) {
+        response->error_code = ERR_INVALID_PARAMETERS;
+        if (num_sentences == 0) {
+            snprintf(response->data, BUFFER_SIZE, "File is empty. Use WRITE %s 0 to create first sentence", msg->filename);
+        } else if (can_append_new_sentence) {
+            snprintf(response->data, BUFFER_SIZE, "Sentence index out of range. File has %d sentence%s (valid indices: 0-%d)", 
+                    num_sentences, num_sentences == 1 ? "" : "s", num_sentences);
+        } else {
+            snprintf(response->data, BUFFER_SIZE, "Sentence index out of range. File has %d sentence%s without delimiter (valid indices: 0-%d). Add a delimiter (.!?) to create new sentences", 
+                    num_sentences, num_sentences == 1 ? "" : "s", num_sentences - 1);
+        }
+        pthread_mutex_unlock(&file_mutex);
+        return;
+    }
+    
+    response->error_code = SUCCESS;
+    pthread_mutex_unlock(&file_mutex);
+}
+
 void handle_write_commit(Message* msg, Message* response) {
     pthread_mutex_lock(&file_mutex);
+
     
     if (!check_access(msg->filename, msg->username, PERM_WRITE)) {
         response->error_code = ERR_UNAUTHORIZED;
@@ -513,7 +585,7 @@ void handle_write_commit(Message* msg, Message* response) {
             return;
         }
     } else {
-        // Allow writing to any existing sentence or appending one past the last sentence
+        // Allow writing to any existing sentence or the next sentence (num_sentences)
         if (sentence_index > num_sentences) {
             response->error_code = ERR_INVALID_INDEX;
             snprintf(response->data, BUFFER_SIZE, "Sentence index out of range (max %d)", num_sentences);
@@ -528,35 +600,21 @@ void handle_write_commit(Message* msg, Message* response) {
         strncpy(sentence, sentences[sentence_index], MAX_SENTENCE_LENGTH - 1);
         sentence[MAX_SENTENCE_LENGTH - 1] = '\0';
     } else {
+        // Writing to a new sentence - start with empty sentence
         sentence[0] = '\0';
-        
-        // If trying to append (sentence_index == num_sentences), 
-        // check if the last sentence has a delimiter (only if not empty file)
-        if (sentence_index > 0) {
-            char last_sentence[MAX_SENTENCE_LENGTH];
-            strncpy(last_sentence, sentences[num_sentences - 1], MAX_SENTENCE_LENGTH - 1);
-            last_sentence[MAX_SENTENCE_LENGTH - 1] = '\0';
-            int len = strlen(last_sentence);
-            
-            // Check if last sentence ends with a delimiter
-            if (len > 0) {
-                char last_char = last_sentence[len - 1];
-                if (last_char != '.' && last_char != '!' && last_char != '?') {
-                    // Allow appending if the new content starts with a space or the last character is a space
-                    if (sentence[0] != ' ' && len > 0 && last_char != ' ') {
-                        response->error_code = ERR_INVALID_INDEX;
-                        snprintf(response->data, BUFFER_SIZE, 
-                                "Cannot append - either end the last sentence with a delimiter (.!?) or start the new content with a space");
-                        pthread_mutex_unlock(&file_mutex);
-                        return;
-                    }
-                }
-            }
-        }
     }
     
     // Apply all edits
-    while (*data_ptr != '\0') {
+    // First, collect all edits
+    typedef struct {
+        int word_index;
+        char word[MAX_WORD_LENGTH];
+    } Edit;
+    
+    Edit edits[100];
+    int edit_count = 0;
+    
+    while (*data_ptr != '\0' && edit_count < 100) {
         int word_index;
         char word[MAX_WORD_LENGTH];
         
@@ -564,24 +622,44 @@ void handle_write_commit(Message* msg, Message* response) {
             break;
         }
         
+        edits[edit_count].word_index = word_index;
+        strncpy(edits[edit_count].word, word, MAX_WORD_LENGTH - 1);
+        edits[edit_count].word[MAX_WORD_LENGTH - 1] = '\0';
+        edit_count++;
+        
+        // Move to next edit
+        data_ptr = strchr(data_ptr, '|') + 1;  // Skip word_index
+        data_ptr = strchr(data_ptr, '|') + 1;  // Skip word
+    }
+    
+    // Sort edits by word_index in descending order
+    // This ensures we insert from right to left, so indices remain valid
+    for (int i = 0; i < edit_count - 1; i++) {
+        for (int j = i + 1; j < edit_count; j++) {
+            if (edits[j].word_index > edits[i].word_index) {
+                Edit temp = edits[i];
+                edits[i] = edits[j];
+                edits[j] = temp;
+            }
+        }
+    }
+    
+    // Apply edits in reverse order (high index to low)
+    for (int e = 0; e < edit_count; e++) {
         char new_sentence[MAX_SENTENCE_LENGTH];
         // Get current word count for better error message
         char temp_words[MAX_WORDS][MAX_WORD_LENGTH];
         int current_word_count = parse_words(sentence, temp_words, MAX_WORDS);
         
-        if (insert_word(sentence, word_index, word, new_sentence, MAX_SENTENCE_LENGTH) != SUCCESS) {
+        if (insert_word(sentence, edits[e].word_index, edits[e].word, new_sentence, MAX_SENTENCE_LENGTH) != SUCCESS) {
             response->error_code = ERR_INVALID_INDEX;
             snprintf(response->data, BUFFER_SIZE, "Invalid word index %d for sentence %d (has %d words, valid range: 0-%d)", 
-                    word_index, sentence_index, current_word_count, current_word_count);
+                    edits[e].word_index, sentence_index, current_word_count, current_word_count);
             pthread_mutex_unlock(&file_mutex);
             return;
         }
         
         strncpy(sentence, new_sentence, MAX_SENTENCE_LENGTH - 1);
-        
-        // Move to next edit
-        data_ptr = strchr(data_ptr, '|') + 1;  // Skip word_index
-        data_ptr = strchr(data_ptr, '|') + 1;  // Skip word
     }
     
     // Check if new sentence creates multiple sentences (due to delimiters)
@@ -2457,6 +2535,9 @@ void* handle_ss_client(void* arg) {
                 break;
             case CMD_WRITE_COMMIT:
                 handle_write_commit(&msg, &response);
+                break;
+            case CMD_VALIDATE_SENTENCE:
+                handle_validate_sentence(&msg, &response);
                 break;
             case CMD_DELETE:
                 handle_delete_file(&msg, &response);

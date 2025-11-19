@@ -346,6 +346,7 @@ void cmd_write(char* filename, int sentence_index) {
     // Step 2: Enter edit mode
     printf("Write mode: %s sentence %d\n", filename, sentence_index);
     printf("Enter edits as: <word_index> <content>\n");
+    printf("Note: Word indices start at 0. For empty sentence, use index 0.\n");
     printf("Type ETIRW when done\n\n");
     
     char write_data[BUFFER_SIZE];

@@ -88,6 +88,7 @@
 #define CMD_VIEWREQUESTS 26
 #define CMD_APPROVEREQUEST 27
 #define CMD_DENYREQUEST 28
+#define CMD_VALIDATE_SENTENCE 29
 
 // Permissions
 #define PERM_NONE 0
