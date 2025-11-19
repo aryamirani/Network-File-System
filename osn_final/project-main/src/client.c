@@ -862,7 +862,7 @@ void cmd_createfolder(char* foldername) {
     Message msg;
     memset(&msg, 0, sizeof(Message));
     msg.msg_type = MSG_COMMAND;
-    msg.command = CMD_READ;  // Get SS info
+    msg.command = CMD_CREATEFOLDER;  // Tell NS to create folder and assign SS
     strncpy(msg.username, username, MAX_USERNAME - 1);
     strncpy(msg.filename, foldername, MAX_FILENAME - 1);
     
@@ -874,7 +874,12 @@ void cmd_createfolder(char* foldername) {
         return;
     }
     
-    // Parse SS info
+    if (response.error_code != SUCCESS) {
+        printf("ERROR: %s\n\n", get_error_message(response.error_code));
+        return;
+    }
+    
+    // Parse SS info from response
     char ss_ip[64];
     int ss_port;
     if (sscanf(response.data, "%[^:]:%d", ss_ip, &ss_port) != 2) {

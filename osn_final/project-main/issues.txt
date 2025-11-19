@@ -1,2 +1,40 @@
 LAST PART OF WRITE - EXAMPLE - TEST IT ONCE 
-BONUS EVERYTHING NOT DONE
+
+BONUS FEATURES STATUS:
+
+✓ [10] Hierarchical Folder Structure - FULLY IMPLEMENTED
+  - CREATEFOLDER <foldername> - Creates folders and subfolders (handle_create_folder)
+  - MOVE <filename> <foldername> - Moves files to folders (handle_move_file)
+  - VIEWFOLDER <foldername> - Lists folder contents (handle_view_folder)
+  - Supports nested directory structures
+  - Validates folder names against directory traversal
+
+✓ [15] Checkpoints - FULLY IMPLEMENTED
+  - CHECKPOINT <filename> <tag> - Creates checkpoints (handle_checkpoint)
+  - VIEWCHECKPOINT <filename> <tag> - Views checkpoint content (handle_view_checkpoint)
+  - REVERT <filename> <tag> - Reverts to checkpoint (handle_revert_checkpoint)
+  - LISTCHECKPOINTS <filename> - Lists all checkpoints (handle_list_checkpoints)
+  - Stores checkpoints in data/checkpoints/ directory
+  - Includes timestamp and user metadata
+
+✓ [5] Requesting Access - FULLY IMPLEMENTED
+  - REQUESTACCESS <filename> <read|write> - Sends access request (handle_request_access in NS & SS)
+  - VIEWREQUESTS - Shows pending requests for files you own (handle_view_requests)
+  - APPROVEREQUEST <filename>|<user> - Approves access (handle_approve_request)
+  - DENYREQUEST <filename>|<user> - Denies access (handle_deny_request)
+  - Request storage in data/requests/ directory
+  - Permission validation and ownership checks
+
+⚠ [15] Fault Tolerance - PARTIALLY IMPLEMENTED
+  ✓ Replica Assignment - Storage servers are assigned replicas (handle_register_ss)
+  ✓ Failure Detection - Heartbeat monitoring thread checks SS health every 10s (heartbeat_monitor)
+  ✓ Heartbeat System - Storage servers send heartbeats every 10s to Name Server
+  ✗ Data Replication - Write operations NOT duplicated to replica SS
+  ✗ Automatic Failover - No automatic redirection to replica on failure
+  ✗ SS Recovery/Sync - No mechanism to sync data when SS comes back online
+
+WHAT'S MISSING FOR FAULT TOLERANCE:
+1. Asynchronous write replication to replica SS
+2. Redirect READ/WRITE operations to replica when primary SS is down
+3. Data synchronization when failed SS reconnects
+4. Consistency checks between primary and replica

@@ -58,6 +58,12 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 clean:
 	rm -rf $(OBJ_DIR) $(BIN_DIR)
 	@echo "Cleaned build artifacts"
+	@rm -f $(DATA_DIR)/files/* 2>/dev/null || true
+	@rm -f $(DATA_DIR)/metadata/* 2>/dev/null || true
+	@echo "" > $(DATA_DIR)/file_registry.txt
+	@echo "" > $(DATA_DIR)/acl_registry.txt
+	@find logs -name "*.log" -type f -exec truncate -s 0 {} \; 2>/dev/null || true
+	@echo "Cleaned data files and logs"
 
 # Clean everything including data
 cleanall: clean

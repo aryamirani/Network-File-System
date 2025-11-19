@@ -562,6 +562,67 @@ void handle_delete(Message* msg, Message* response) {
     pthread_mutex_unlock(&registry_mutex);
 }
 
+void handle_createfolder(Message* msg, Message* response) {
+    if (hashmap_contains(file_registry, msg->filename)) {
+        response->error_code = ERR_FILE_EXISTS;
+        snprintf(response->data, BUFFER_SIZE, "Folder %s already exists", msg->filename);
+        return;
+    }
+    
+    // Select a storage server
+    char ss_keys[100][64];
+    int ss_count = 0;
+    hashmap_get_keys(ss_registry, (char(*)[MAX_FILENAME])ss_keys, &ss_count);
+    
+    if (ss_count == 0) {
+        response->error_code = ERR_NO_STORAGE_SERVERS;
+        snprintf(response->data, BUFFER_SIZE, "No storage servers available");
+        return;
+    }
+    
+    // Load balancing: Select SS with minimum file count
+    StorageServerInfo* selected_ss = NULL;
+    int min_files = INT_MAX;
+    
+    for (int i = 0; i < ss_count; i++) {
+        StorageServerInfo* ss = (StorageServerInfo*)hashmap_get(ss_registry, ss_keys[i]);
+        if (ss && ss->connected && ss->file_count < min_files) {
+            min_files = ss->file_count;
+            selected_ss = ss;
+        }
+    }
+    
+    if (!selected_ss) {
+        selected_ss = (StorageServerInfo*)hashmap_get(ss_registry, ss_keys[0]);
+    }
+    
+    selected_ss->file_count++;
+    
+    // Create folder info
+    FileInfo* info = (FileInfo*)malloc(sizeof(FileInfo));
+    strncpy(info->filename, msg->filename, MAX_FILENAME - 1);
+    strncpy(info->owner, msg->username, MAX_USERNAME - 1);
+    strncpy(info->ss_id, selected_ss->ss_id, 63);
+    info->created = time(NULL);
+    info->modified = info->created;
+    info->accessed = info->created;
+    strncpy(info->last_accessed_by, msg->username, MAX_USERNAME - 1);
+    info->word_count = 0;
+    info->char_count = 0;
+    info->is_directory = 1;
+    strncpy(info->path, msg->filename, MAX_PATH - 1);
+    
+    hashmap_put(file_registry, msg->filename, info);
+    save_file_registry();
+    
+    // Return SS info for client to connect
+    response->error_code = SUCCESS;
+    snprintf(response->data, BUFFER_SIZE, "%s:%d", selected_ss->ip, selected_ss->client_port);
+    
+    log_message("NAME_SERVER", "INFO", "Folder created: %s (owner: %s, SS: %s)",
+               msg->filename, msg->username, selected_ss->ss_id);
+}
+
 void handle_list(Message* msg, Message* response) {
     (void)msg;  // Mark as intentionally unused
     char keys[1000][MAX_FILENAME];  // Use MAX_FILENAME to match hashmap_get_keys signature
@@ -1396,6 +1457,9 @@ void* handle_client(void* arg) {
                         break;
                     case CMD_REMACCESS:
                         handle_remaccess(&msg, &response);
+                        break;
+                    case CMD_CREATEFOLDER:
+                        handle_createfolder(&msg, &response);
                         break;
                     default:
                         response.error_code = ERR_INVALID_COMMAND;

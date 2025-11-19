@@ -681,12 +681,29 @@ void handle_delete_file(Message* msg, Message* response) {
         close(fd);
     }
     
-    // Delete file
-    if (unlink(filepath) != 0 && errno != ENOENT) {
-        response->error_code = ERR_INTERNAL;
-        snprintf(response->data, BUFFER_SIZE, "Failed to delete file");
-        pthread_mutex_unlock(&file_mutex);
-        return;
+    // Check if it's a directory
+    struct stat st;
+    int is_dir = (stat(filepath, &st) == 0 && S_ISDIR(st.st_mode));
+    
+    // Delete file or directory
+    if (is_dir) {
+        // Delete directory recursively
+        char rm_cmd[MAX_PATH + 20];
+        snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf %s", filepath);
+        if (system(rm_cmd) != 0) {
+            response->error_code = ERR_INTERNAL;
+            snprintf(response->data, BUFFER_SIZE, "Failed to delete folder");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
+    } else {
+        // Delete regular file
+        if (unlink(filepath) != 0 && errno != ENOENT) {
+            response->error_code = ERR_INTERNAL;
+            snprintf(response->data, BUFFER_SIZE, "Failed to delete file");
+            pthread_mutex_unlock(&file_mutex);
+            return;
+        }
     }
     
     // Delete metadata
@@ -700,9 +717,10 @@ void handle_delete_file(Message* msg, Message* response) {
     unlink(undopath);  // Don't care if this fails
     
     response->error_code = SUCCESS;
-    snprintf(response->data, BUFFER_SIZE, "File deleted");
+    snprintf(response->data, BUFFER_SIZE, "%s deleted", is_dir ? "Folder" : "File");
     
-    log_message("STORAGE_SERVER", "INFO", "File deleted: %s by %s", msg->filename, msg->username);
+    log_message("STORAGE_SERVER", "INFO", "%s deleted: %s by %s", 
+                is_dir ? "Folder" : "File", msg->filename, msg->username);
     
     pthread_mutex_unlock(&file_mutex);
 }
@@ -793,23 +811,24 @@ void handle_info(Message* msg, Message* response) {
     strftime(modified_str, sizeof(modified_str), "%Y-%m-%d %H:%M", localtime(&info.modified));
     strftime(accessed_str, sizeof(accessed_str), "%Y-%m-%d %H:%M", localtime(&info.accessed));
     
-    // Build access list string
-    char access_str[256] = "";
-    int has_write = 0;
-    for (int i = 0; i < acl_count; i++) {
-        if (strcmp(acl[i].username, msg->username) == 0) {
-            has_write = (acl[i].permission == PERM_WRITE);
-            break;
-        }
-    }
+    // Build access list string - show owner and all users with access
+    char access_str[512] = "";
     
-    // Check if user is owner or has access
-    if (strcmp(info.owner, msg->username) == 0) {
-        snprintf(access_str, sizeof(access_str), "%s (RW)", msg->username);
-    } else if (acl_count > 0) {
-        snprintf(access_str, sizeof(access_str), "%s (%s)", msg->username, has_write ? "RW" : "R");
-    } else {
-        snprintf(access_str, sizeof(access_str), "%s (R)", msg->username);
+    // Add owner first with RW access
+    snprintf(access_str, sizeof(access_str), "%s (RW)", info.owner);
+    
+    // Add all users from ACL
+    for (int i = 0; i < acl_count; i++) {
+        // Skip if this is the owner (already added)
+        if (strcmp(acl[i].username, info.owner) == 0) {
+            continue;
+        }
+        
+        // Append comma and user with their permission
+        char temp[128];
+        const char* perm_str = (acl[i].permission & PERM_WRITE) ? "RW" : "R";
+        snprintf(temp, sizeof(temp), ", %s (%s)", acl[i].username, perm_str);
+        strncat(access_str, temp, sizeof(access_str) - strlen(access_str) - 1);
     }
     
     snprintf(response->data, BUFFER_SIZE,
